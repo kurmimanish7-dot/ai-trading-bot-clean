@@ -522,7 +522,7 @@ def _v58_chain_fast(symbol, expiry):
     try:
         import urllib.parse as _up58
         _url = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
-        _r = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up58.quote(_url, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
+        _r = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up58.quote(_url, safe=''), timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
         if _r.status_code == 200:
             _data = json.loads(_r.text)
             if isinstance(_data, dict) and "records" in _data:
@@ -555,7 +555,7 @@ def _v58_chain_fast(symbol, expiry):
     try:
         import urllib.parse as _up58b
         _url2 = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
-        _r2 = requests.get("https://api.allorigins.win/raw?url=" + _up58b.quote(_url2, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
+        _r2 = requests.get("https://api.allorigins.win/raw?url=" + _up58b.quote(_url2, safe=''), timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
         if _r2.status_code == 200:
             _data2 = json.loads(_r2.text)
             if isinstance(_data2, dict) and "records" in _data2:
@@ -580,7 +580,7 @@ def _v58_chain_fast(symbol, expiry):
     try:
         import urllib.parse as _up58c
         _url3 = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
-        _r3 = requests.get("https://api.cors.lol/?url=" + _up58c.quote(_url3, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
+        _r3 = requests.get("https://api.cors.lol/?url=" + _up58c.quote(_url3, safe=''), timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
         if _r3.status_code == 200:
             _data3 = json.loads(_r3.text)
             if isinstance(_data3, dict) and "records" in _data3:
@@ -1478,7 +1478,7 @@ try:
             pass
         _ok110_top = _v102_auto_refresh_timer(interval_sec=_iv110_top, enabled=True, has_position=_has_pos110)
         if _ok110_top:
-            st.caption(f"🟢 LIVE STREAMING ON - Page har {_iv110_top}s me khud refresh hoga | Position {'hai' if _has_pos110 else 'nahi hai'} | Tab khula rakho, phone sleep hone pe timer ruk jayega")
+            st.caption(f"🟢 LIVE STREAMING ON - Page har {_iv110_top}s me khud refresh hoga | ⚡ V112 Fast Boot: Pehla load scan/FII/chain ke bina - Spot 10s me | Position {'hai' if _has_pos110 else 'nahi hai'} | Tab khula rakho, phone sleep hone pe timer ruk jayega")
         else:
             st.caption("⏸️ Auto Refresh timer nahi laga - REFRESH button se update karo")
     else:
@@ -4993,7 +4993,7 @@ def _v106_pcr_quantsapp(symbol="NIFTY"):
         _html106 = None; _src106 = ""
         # 1. Direct - Quantsapp Cloud IP block nahi karta, isliye direct pehle
         try:
-            _r106 = requests.get(_url106, timeout=5, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"})
+            _r106 = requests.get(_url106, timeout=3, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"})
             if _r106.status_code == 200 and len(_r106.text) > 5000:
                 _html106 = _r106.text; _src106 = "Quantsapp Direct"
         except Exception: pass
@@ -5001,14 +5001,14 @@ def _v106_pcr_quantsapp(symbol="NIFTY"):
         if not _html106:
             try:
                 import urllib.parse as _up106
-                _r106b = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up106.quote(_url106, safe=''), timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+                _r106b = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up106.quote(_url106, safe=''), timeout=3, headers={"User-Agent": "Mozilla/5.0"})
                 if _r106b.status_code == 200 and len(_r106b.text) > 5000: _html106 = _r106b.text; _src106 = "Quantsapp via Codetabs"
             except Exception: pass
         # 3. AllOrigins - codetabs bhi fail hua to
         if not _html106:
             try:
                 import urllib.parse as _up106c
-                _r106c = requests.get("https://api.allorigins.win/raw?url=" + _up106c.quote(_url106, safe=''), timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+                _r106c = requests.get("https://api.allorigins.win/raw?url=" + _up106c.quote(_url106, safe=''), timeout=3, headers={"User-Agent": "Mozilla/5.0"})
                 if _r106c.status_code == 200 and len(_r106c.text) > 5000: _html106 = _r106c.text; _src106 = "Quantsapp via AllOrigins"
             except Exception: pass
         if not _html106: return None, None, "", "", "FAIL"
@@ -6999,8 +6999,20 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
                 try: _v59_ss_set('_v103_forced_pcr', float(_f_pcr))
                 except Exception: pass
     except Exception: pass
+    # V112 FAST BOOT: Pehli baar page khulne pe chain ke 3 proxy (7.5s) + Quantsapp (7.5s) = 15s sirf PCR ke liye page rokta tha.
+    # Isliye pehli paint pe chain SKIP karo, sirf Quantsapp (neeche) try hoga. Agle refresh pe chain chalega.
+    # Trade lene ke liye Spot + Signal pehle dikhna chahiye, PCR 90s baad bhi chalega.
+    _v112_first_paint = False
+    try:
+        _v112_first_paint = not bool(_v59_ss_get('_v112_ticker_done', False))
+        if _v112_first_paint:
+            _v59_ss_set('_v112_ticker_done', True)
+    except Exception:
+        pass
     # FAST chain - sirf ek baar, timeout chhota, ticker ko slow nahi karega
     try:
+        if _v112_first_paint and not bool(_v59_ss_get('_v103_force_pcr', False)):
+            raise RuntimeError('V112_FIRST_PAINT_SKIP_CHAIN')
         _chain = None
         try:
             _chain = _v58_chain_fast(selected_underlying, current_expiry)
@@ -7064,8 +7076,11 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
             try: _v59_ss_set('_v103_forced_pcr', None)
             except Exception: pass
     except Exception: pass
+    # V112: Pehli paint pe Quantsapp (15s) bhi mat chalao - cached STALE PCR dikhao, agle refresh pe LIVE aayega. Spot pehle dikhna chahiye.
     # V106: Fast chain fail hua to Quantsapp try karo - PCR ke liye chain ka wait mat karo, Quantsapp se hi LIVE PCR le aao
-    if not _pcr_live:
+    if not _pcr_live and _v112_first_paint and not bool(_v59_ss_get('_v103_force_pcr', False)):
+        pass
+    elif not _pcr_live:
         try:
             _q2_pcr, _q2_mp, _q2_exp, _q2_time, _q2_src = _v106_pcr_quantsapp(selected_underlying)
             if _q2_pcr and 0 < float(_q2_pcr) <= 10:
@@ -7766,9 +7781,13 @@ def load_5000_equity_master() -> Dict[str, Dict[str, Any]]:
     except Exception as exc:
         logger.info("NSE EQUITY_L.csv online fetch skipped: %s", exc)
 
+    # V112 FAST BOOT: NSE CSV se hi 2000+ symbols mil gaye to Angel ka 10MB+ JSON mat khincho - iska parse hi 5-10s kha jata tha.
+    # Angel token equity ke liye optional hai, yfinance bina token ke chalta hai. Zarurat padi to equity search pe load hoga.
+    if len(master) > 500:
+        return master
     try:
         angel_master_url = "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
-        resp = requests.get(angel_master_url, timeout=6)
+        resp = requests.get(angel_master_url, timeout=3)
         if resp.ok:
             data = resp.json()
             if isinstance(data, list):
@@ -7798,7 +7817,28 @@ def load_5000_equity_master() -> Dict[str, Dict[str, Any]]:
 
     return master
 
-UNIVERSAL_EQUITIES = load_5000_equity_master()
+# V112 FAST BOOT: Import pe 5000-master mat khincho (NSE CSV 5s + Angel JSON 6s + parse 5s = 16s har cold start pe).
+# Index user ko iski zarurat hi nahi. Sirf seed (35) rakho, equity segment me search karne pe hi full load hoga.
+try:
+    UNIVERSAL_EQUITIES = dict(PRIMARY_SEED_EQUITIES)
+except Exception:
+    UNIVERSAL_EQUITIES = {}
+_V112_EQUITY_FULL_LOADED = False
+def _v112_ensure_equity_master():
+    global _V112_EQUITY_FULL_LOADED
+    try:
+        if _V112_EQUITY_FULL_LOADED:
+            return UNIVERSAL_EQUITIES
+        if len(UNIVERSAL_EQUITIES) > 500:
+            _V112_EQUITY_FULL_LOADED = True
+            return UNIVERSAL_EQUITIES
+        _full = load_5000_equity_master()
+        if isinstance(_full, dict) and len(_full) > len(UNIVERSAL_EQUITIES):
+            UNIVERSAL_EQUITIES.update(_full)
+        _V112_EQUITY_FULL_LOADED = True
+    except Exception:
+        pass
+    return UNIVERSAL_EQUITIES
 
 # =====================================================================
 # 10. GLOBAL MACRO & COMMODITIES ENGINE
@@ -7881,7 +7921,7 @@ _V64_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWe
 _V64_SESSION = requests.Session()
 _V64_SESSION.headers.update(_V64_HEADERS)
 _V64_LAST_GOOD_FILE = "global_last_good.json"
-def _v64_get(url, timeout=4):
+def _v64_get(url, timeout=3):  # V112: 4s->3s
     # V79: Session 403/429 return kare to usko success MAT MAANO - fresh try karo. Pehle yahi bug tha, 403 aake bhi fallback nahi chalta tha, isliye 0/12 FAILED aata tha.
     try:
         r = _V64_SESSION.get(url, timeout=timeout)
@@ -8942,7 +8982,7 @@ def _v64_fetch_global_live(force=False):
     except Exception:
         pass
     try:
-        if not force and _V63_GLOBAL_CACHE.get("data") and time.time() - _V63_GLOBAL_CACHE.get("ts", 0) < 30:
+        if not force and _V63_GLOBAL_CACHE.get("data") and time.time() - _V63_GLOBAL_CACHE.get("ts", 0) < 120:  # V112: 30s->120s, har reload pe Global dobara 20s mat khincho
             return _V63_GLOBAL_CACHE["data"]
     except Exception:
         pass
@@ -8971,7 +9011,7 @@ def _v64_fetch_global_live(force=False):
             _fut[_ex.submit(_v64_fetch_gift)] = "GIFT_NIFTY"
             _res = {}
             try:
-                for _f in _cf64.as_completed(_fut, timeout=20):  # V82: 12s -> 20s, Gift ko bhi time mile
+                for _f in _cf64.as_completed(_fut, timeout=8):  # V112: 20s->8s, Global 20s tak page rokta tha, 8s me jo aaya wahi kaafi
                     _k = _fut[_f]
                     try:
                         _res[_k] = _f.result(timeout=1)
@@ -9931,7 +9971,8 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
             for _proxy_base in ["https://api.codetabs.com/v1/proxy?quest=", "https://api.allorigins.win/raw?url=", "https://corsproxy.io/?url="]:
                 try:
                     _proxy_url = _proxy_base + _up55.quote(_chain_url, safe='')
-                    _r = _rq55.get(_proxy_url, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+                    # V112: proxy timeout 8s->3.5s, 3 proxy x 8s = 24s hi 5-min load ki jad thi
+                    _r = _rq55.get(_proxy_url, timeout=3.5, headers={"User-Agent": "Mozilla/5.0"})
                     if _r.status_code == 200:
                         _data = _js55.loads(_r.text)
                         if isinstance(_data, dict) and "records" in _data:
@@ -12459,6 +12500,12 @@ if "Universal 5,000+" in segment_mode:
         placeholder="Type to filter stocks across NSE & BSE...",
     ).strip().upper()
 
+    # V112: Equity search pe hi full master load karo, Index load pe nahi
+    try:
+        if query_text:
+            _v112_ensure_equity_master()
+    except Exception:
+        pass
     matching_options = []
     if query_text:
         count = 0
@@ -13145,6 +13192,10 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             pcr_val = 1.05
             # V79: FII hard-coded False HATA DIYA - ye hi Awaiting ki jad thi. Ab load pe hi auto-fetch hoga, SCAN ka wait nahi karega.
         try:
+            # V112: Pehli paint pe FII (NSE 4s + proxy 4s) mat khincho. FII din me 1 baar badalta hai, har load pe nahi.
+            # Pehli baar cached/neutral dikhao, LOAD/SCAN pe asli FII aayega.
+            if not _v66_loaded:
+                raise RuntimeError('V112_FIRST_PAINT_SKIP_FII')
             _fd79 = _v62_ensure_fii_dii()
             if isinstance(_fd79, dict) and _fd79.get("available"):
                 fii_dii_info = _fd79
@@ -13739,6 +13790,17 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             if time.time() - _v59_ss_get("_v58_last_scan_finish", 0) < 60 and _v59_ss_get("_v58_last_scan_ideas"):
                 should_auto_scan = False
                 st.caption(f"⚡ Last scan {int(time.time() - _v59_ss_get('_v58_last_scan_finish', 0))}s pehle hua tha - wahi ideas dikh rahe hain, 60s baad auto-refresh hoga")
+        except Exception:
+            pass
+    # V112 FAST BOOT: Pehli paint pe auto-scan (OHLCV x indices + chain x indices = 30-60s) page rokta tha, isliye ticker dikhne se pehle hi 5 min lagta tha.
+    # Pehli baar scan mat chalao - cached ideas dikhao, trade ke liye Spot pehle mile. Agle auto-refresh (90s) pe auto-scan chalega, manual SCAN hamesha chalega.
+    if should_auto_scan and not manual_scan_clicked:
+        try:
+            _v112_fp_done = bool(_v59_ss_get('_v112_first_paint_done', False))
+            if not _v112_fp_done:
+                _v59_ss_set('_v112_first_paint_done', True)
+                should_auto_scan = False
+                st.caption("⚡ V112 Fast Boot: Pehla load scan nahi chalaya, taaki Spot/Signal 10s me dikhe. Agle refresh pe auto-scan chalega, ya abhi SCAN dabao.")
         except Exception:
             pass
     if manual_scan_clicked or should_auto_scan:
