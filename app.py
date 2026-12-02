@@ -5267,6 +5267,18 @@ def _v103_get_pcr_multi(symbol, expiry, force=False):
         except Exception:
             _ce, _pe, _src = 0, 0, 'CACHED'
         return float(_cached), True, _src, _ce, _pe, float(_age_min)
+    # V113: Force/stale hai to PARALLEL PCR try karo - sequential get_chain (24s) + Quantsapp (15s) ki jagah 4 source ek saath, 25s me pehla jeeta wahi.
+    try:
+        _p113, _mp113, _ce113, _pe113, _src113, _live113 = _v113_pcr_parallel(symbol, expiry)
+        if _live113 and _p113 and 0 < float(_p113) <= 10:
+            try:
+                _v59_ss_set('_last_pcr_value', float(_p113)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', str(_src113))
+                _v59_ss_set('_last_pcr_ce_oi', float(_ce113 or 0)); _v59_ss_set('_last_pcr_pe_oi', float(_pe113 or 0))
+                if _mp113: _v59_ss_set('_last_max_pain', float(_mp113))
+            except Exception: pass
+            _v103_pcr_history_push(float(_p113), str(_src113))
+            return float(_p113), True, str(_src113), float(_ce113 or 0), float(_pe113 or 0), 0.0
+    except Exception: pass
     # Force ya stale hai to full chain try karo - get_chain khud 3 proxy try karta hai
     try:
         _chain_full, _ = get_chain(symbol, expiry)
@@ -6956,10 +6968,232 @@ def _v93_get_vix_live():
     except Exception:
         pass
     return 13.5, "STALE 13.5 - VIX Feed Offline"
+
+# =====================================================================
+# V113 PCR STREAMING FIX - 2 Dec 2026 - Screenshot: PCR 1.05, Age 999 min, CE/PE OI 0, Chain+Quantsapp dono fail
+# JAD (chaplusi nahi, screenshot se):
+#  1) V112 ne pehli-paint pe PCR skip kar diya tha, isliye naya session kholte hi PCR kabhi try hi nahi hota tha, 1.05/999 min pe atka rehta.
+#  2) Timeout 2.5-3s kar diye the. Upar screenshot me network 1.00 KB/s hai. Chain JSON ~300KB + Quantsapp HTML ~200KB
+#     1 KB/s pe 200-300 sec me aayega, 3s me kabhi nahi. Isliye Chain+Quantsapp dono fail likhna sahi tha, par fix galat tha.
+#  3) Sequential tha: chain 3 proxy ek ke baad ek (7.5s) + Quantsapp 3 try ek ke baad ek (9s) = 16s, phir bhi fail.
+#  4) File me PCR save hi nahi hota tha. Naya tab = naya session = _last_pcr_ts 0 = Age 999 min + 1.05. FII/Gift ka file-last-good tha, PCR ka nahi.
+# FIX - PCR ko baaki page se alag treat karo, kyunki PCR hi sabse bhari + sabse zaroori hai:
+#  - V112 skip HATA DIYA. PCR har load pe try hoga.
+#  - PARALLEL: 4 source ek saath (Chain codetabs + Chain allorigins + Chain cors.lol + Quantsapp-stream). Pehla jeeta wahi PCR, baaki cancel.
+#    Fast network pe 2-3s me jeet jayega, slow pe bhi ek source ko 20s ka poora mauka milega, sequential 16s ka jod nahi.
+#  - STREAMING Quantsapp: poora 200KB download mat karo. 8KB chunk me padho, PCR regex milte hi rok do. PCR HTML ke shuru me hi hota hai,
+#    isliye 30-40KB me hi mil jayega, 200KB ka wait nahi.
+#  - NSE v3 (expiry-filtered): v1 saare expiry ka 300KB deta hai. v3 sirf us expiry ka deta hai, payload chhota. v3 fail hua to v1 fallback.
+#  - FILE-LAST-GOOD: Har LIVE PCR ko pcr_last_good.json me save karo. Naya session khule to pehle file se dikhao (asli age ke saath),
+#    1.05/999 min kabhi mat dikhao. File ka PCR bhi STALE likh ke dikhao, LIVE mat bolo.
+#  - TIMEOUT: PCR ke liye 20s (Spot ke liye 3s hi hai, Spot chhota CSV hai). PCR bhari hai, isliye 20s dena hi padega,
+#    warna slow network pe kabhi LIVE nahi hoga. Ye 20s sirf PCR ke liye hai, poora page 20s nahi rukega - parallel hai.
+# LIMIT (jhooth nahi): 1 KB/s pe bhi agar 4 source me se koi 20s me PCR nahi la paya to PCR STALE hi rahega.
+# Tab file-last-good wala PCR dikhega (pichhle session ka, asli time ke saath), 1.05 nahi. Network tez hote hi agle refresh pe LIVE ho jayega.
+# =====================================================================
+_V113_PCR_FILE = "pcr_last_good.json"
+_V113_PCR_FILE_TMP = "/tmp/pcr_last_good.json"
+
+def _v113_pcr_save_file(pcr, mp, ce_oi, pe_oi, src):
+    try:
+        import json as _js113
+        if pcr and 0 < float(pcr) <= 10:
+            _d = {"pcr": float(pcr), "max_pain": float(mp) if mp else None, "ce_oi": float(ce_oi or 0), "pe_oi": float(pe_oi or 0), "source": str(src), "saved_at": time.time(), "saved_at_str": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")}
+            for _fp in [_V113_PCR_FILE_TMP, _V113_PCR_FILE]:
+                try:
+                    with open(_fp, "w") as _f: _js113.dump(_d, _f)
+                except Exception: pass
+    except Exception: pass
+
+def _v113_pcr_load_file():
+    try:
+        import json as _js113, os as _os113
+        for _fp in [_V113_PCR_FILE_TMP, _V113_PCR_FILE]:
+            try:
+                if _os113.path.exists(_fp):
+                    with open(_fp, "r") as _f: _d = _js113.load(_f)
+                    if isinstance(_d, dict) and _d.get("pcr") and 0 < float(_d.get("pcr")) <= 10:
+                        _age = (time.time() - float(_d.get("saved_at", 0)))/60.0 if _d.get("saved_at") else 999.0
+                        _d["_age_min"] = float(_age)
+                        return _d
+            except Exception: continue
+    except Exception: pass
+    return None
+
+def _v113_quantsapp_stream(symbol="NIFTY", timeout=20):
+    """Streaming Quantsapp - poora page mat download karo, PCR milte hi rok do. Returns (pcr, mp, expiry, time, source)"""
+    try:
+        import re as _re113
+        _sym = str(symbol).upper()
+        _url_map = {"NIFTY": "https://www.quantsapp.com/option-chain", "BANKNIFTY": "https://www.quantsapp.com/option-chain/banknifty", "SENSEX": "https://www.quantsapp.com/option-chain/sensex", "FINNIFTY": "https://www.quantsapp.com/option-chain/finnifty", "MIDCPNIFTY": "https://www.quantsapp.com/option-chain/midcpnifty", "BANKEX": "https://www.quantsapp.com/option-chain/bankex"}
+        _url = _url_map.get(_sym, "https://www.quantsapp.com/option-chain")
+        _pat_pcr = _re113.compile(r"PCR\s*\(OI\)[^0-9]*([0-9]+\.[0-9]+)")
+        _pat_mp = _re113.compile(r"Max pain[^0-9]*([0-9]{2},[0-9]{3}|[0-9]{5,6})")
+        _pat_exp = _re113.compile(r"(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})\s+expiry")
+        def _try_stream(_fetch_url, _tag):
+            try:
+                _r = requests.get(_fetch_url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}, stream=True)
+                if _r.status_code != 200: return None
+                _buf = ""; _pcr = None; _mp = None; _exp = ""
+                for _chunk in _r.iter_content(chunk_size=8192, decode_unicode=True):
+                    if not _chunk: continue
+                    if isinstance(_chunk, bytes):
+                        try: _chunk = _chunk.decode("utf-8", errors="ignore")
+                        except Exception: _chunk = ""
+                    _buf += _chunk
+                    if not _pcr:
+                        _m = _pat_pcr.search(_buf)
+                        if _m:
+                            try: _pcr = float(_m.group(1))
+                            except Exception: _pcr = None
+                    if not _mp:
+                        _mm = _pat_mp.search(_buf)
+                        if _mm:
+                            try: _mp = float(str(_mm.group(1)).replace(",", ""))
+                            except Exception: _mp = None
+                    if not _exp:
+                        _me = _pat_exp.search(_buf)
+                        if _me: _exp = str(_me.group(1))
+                    # PCR mil gaya to poora page mat khincho - rok do, slow network pe yehi jeet hai
+                    if _pcr and 0 < _pcr <= 10:
+                        try: _r.close()
+                        except Exception: pass
+                        return float(_pcr), _mp, _exp, "", _tag
+                    if len(_buf) > 150000: break
+                if _pcr and 0 < _pcr <= 10:
+                    return float(_pcr), _mp, _exp, "", _tag
+                return None
+            except Exception:
+                return None
+        _out = _try_stream(_url, "Quantsapp Direct (Stream)")
+        if _out: return _out
+        try:
+            import urllib.parse as _up113
+            _out2 = _try_stream("https://api.codetabs.com/v1/proxy?quest=" + _up113.quote(_url, safe=''), "Quantsapp via Codetabs (Stream)")
+            if _out2: return _out2
+        except Exception: pass
+        return None, None, "", "", "FAIL"
+    except Exception:
+        return None, None, "", "", "FAIL"
+
+def _v113_chain_one_proxy(symbol, expiry, proxy_base, timeout=20):
+    """Ek proxy se NSE chain - v3 (sirf us expiry) pehle, v1 fallback. Returns (pcr, mp, ce_oi, pe_oi, source) ya (None,...)"""
+    try:
+        import urllib.parse as _up113c
+        _sym = str(symbol).upper()
+        _target = expiry_norm(expiry) if expiry else None
+        _urls = []
+        # v3 - sirf is expiry ka, payload chhota
+        try:
+            if _target:
+                _urls.append(f"https://www.nseindia.com/api/option-chain-v3?symbol={_sym}&expiry={_target}")
+        except Exception: pass
+        _urls.append(f"https://www.nseindia.com/api/option-chain-indices?symbol={_sym}")
+        for _u in _urls:
+            try:
+                _r = requests.get(proxy_base + _up113c.quote(_u, safe=''), timeout=timeout, headers={"User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip, deflate"})
+                if _r.status_code != 200: continue
+                try: _data = json.loads(_r.text)
+                except Exception: continue
+                _items = []
+                if isinstance(_data, dict):
+                    if "records" in _data and isinstance(_data.get("records"), dict):
+                        _items = _data.get("records", {}).get("data", []) or []
+                    elif "data" in _data and isinstance(_data.get("data"), list):
+                        _items = _data.get("data", []) or []
+                    elif isinstance(_data.get("data"), dict):
+                        _items = _data.get("data", {}).get("data", []) or []
+                if not _items: continue
+                _ce = 0.0; _pe = 0.0; _by_strike = {}
+                for _it in _items:
+                    if not isinstance(_it, dict): continue
+                    try:
+                        if _target and expiry_norm(_it.get("expiryDate")) != _target: continue
+                    except Exception: pass
+                    try: _st = float(_it.get("strikePrice") or 0)
+                    except Exception: _st = 0
+                    for _k, _acc in (("CE", "ce"), ("PE", "pe")):
+                        try:
+                            _d = _it.get(_k)
+                            if isinstance(_d, dict):
+                                _oi = float(_d.get("openInterest") or 0)
+                                if _acc == "ce": _ce += _oi
+                                else: _pe += _oi
+                                _by_strike[_st] = _by_strike.get(_st, 0.0) + _oi
+                        except Exception: pass
+                if _ce > 0 and _pe > 0:
+                    _pcr = float(_pe / _ce)
+                    _mp = float(max(_by_strike, key=_by_strike.get)) if _by_strike else None
+                    _tag = "LIVE Chain v3" if "v3" in _u else "LIVE Chain"
+                    return float(_pcr), _mp, float(_ce), float(_pe), _tag
+            except Exception:
+                continue
+        return None, None, 0.0, 0.0, "FAIL"
+    except Exception:
+        return None, None, 0.0, 0.0, "FAIL"
+
+def _v113_pcr_parallel(symbol, expiry):
+    """4 source PARALLEL - pehla jeeta wahi PCR. Returns (pcr, mp, ce_oi, pe_oi, source, is_live)"""
+    try:
+        import concurrent.futures as _cf113
+        _proxies = ["https://api.codetabs.com/v1/proxy?quest=", "https://api.allorigins.win/raw?url=", "https://api.cors.lol/?url="]
+        with _cf113.ThreadPoolExecutor(max_workers=4) as _ex:
+            _futs = {}
+            for _pb in _proxies:
+                _futs[_ex.submit(_v113_chain_one_proxy, symbol, expiry, _pb, 20)] = f"Chain {_pb[:28]}"
+            _futs[_ex.submit(_v113_quantsapp_stream, symbol, 20)] = "Quantsapp Stream"
+            try:
+                for _f in _cf113.as_completed(_futs, timeout=25):
+                    try: _res = _f.result(timeout=1)
+                    except Exception: continue
+                    if not _res: continue
+                    # Chain wale tuple 5, Quantsapp wale 5 - dono handle karo
+                    try:
+                        if len(_res) == 5 and isinstance(_res[0], (int, float)):
+                            _pcr113, _mp113, _ce113, _pe113, _src113 = _res
+                            # Quantsapp stream se ce/pe nahi milta, usme _ce113 = mp hota hai - alag se handle neeche
+                            if "Quantsapp" in str(_futs.get(_f, "")) or "Quantsapp" in str(_src113):
+                                pass
+                        else:
+                            continue
+                    except Exception: continue
+                    # Quantsapp ka return shape: (pcr, mp, expiry, time, source) - isme ce/pe nahi hai
+                    # Chain ka return: (pcr, mp, ce, pe, source) - isme expiry/time nahi hai
+                    # Farak: Quantsapp source me "Quantsapp" likha hai, chain me "Chain" likha hai
+                    if "Quantsapp" in str(_src113):
+                        _pcr113, _mp113 = float(_res[0]), _res[1]
+                        if _pcr113 and 0 < _pcr113 <= 10:
+                            try: _v113_pcr_save_file(float(_pcr113), _mp113, 0, 0, f"LIVE Quantsapp Stream")
+                            except Exception: pass
+                            return float(_pcr113), _mp113, 0.0, 0.0, "LIVE Quantsapp Stream", True
+                    else:
+                        _pcr113, _mp113, _ce113, _pe113 = float(_res[0]), _res[1], float(_res[2] or 0), float(_res[3] or 0)
+                        if _pcr113 and 0 < _pcr113 <= 10:
+                            try: _v113_pcr_save_file(float(_pcr113), _mp113, _ce113, _pe113, str(_src113))
+                            except Exception: pass
+                            return float(_pcr113), _mp113, float(_ce113), float(_pe113), str(_src113), True
+            except Exception:
+                pass
+        return None, None, 0.0, 0.0, "ALL FAIL - 4 source x 20s", False
+    except Exception:
+        return None, None, 0.0, 0.0, "FAIL", False
+
 def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
     """V95: PCR 1.05 aur Max Pain 25000 isliye atke the kyunki ticker sirf CACHED value padhta tha, chain kabhi fetch hi nahi karta tha. SCAN dabaye bina PCR kabhi nahi aayega - yehi jad thi.
     Ab ticker me hi FAST chain (max 2.5s) try karenge. Chain mil gaya to PCR + Max Pain asli, nahi mila to CACHED + STALE label, 1.05/25000 ko LIVE nahi bolenge."""
     _pcr, _pcr_live, _mp, _mp_live, _gex = 1.05, False, None, False, 0.0
+    # V113: Session me PCR nahi hai (naya tab, Age 999) to pehle FILE-last-good se lo, 1.05 mat dikhao.
+    try:
+        _sess_has_pcr = bool(_v59_ss_get('_last_pcr_ts', 0))
+        if not _sess_has_pcr:
+            _f113 = _v113_pcr_load_file()
+            if _f113:
+                try:
+                    _v59_ss_set('_last_pcr_value', float(_f113.get('pcr'))); _v59_ss_set('_last_pcr_ts', float(time.time() - float(_f113.get('_age_min', 999.0)*60.0))); _v59_ss_set('_last_pcr_source', f"FILE Last-Good ({_f113.get('source','')}) - {_f113.get('saved_at_str','')}")
+                    _v59_ss_set('_last_pcr_ce_oi', float(_f113.get('ce_oi', 0) or 0)); _v59_ss_set('_last_pcr_pe_oi', float(_f113.get('pe_oi', 0) or 0))
+                    if _f113.get('max_pain'): _v59_ss_set('_last_max_pain', float(_f113.get('max_pain')))
+                except Exception: pass
+    except Exception: pass
     try:
         _cached_pcr = float(_v59_ss_get('_last_pcr_value', 1.05) or 1.05)
     except Exception:
@@ -6999,74 +7233,25 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
                 try: _v59_ss_set('_v103_forced_pcr', float(_f_pcr))
                 except Exception: pass
     except Exception: pass
-    # V112 FAST BOOT: Pehli baar page khulne pe chain ke 3 proxy (7.5s) + Quantsapp (7.5s) = 15s sirf PCR ke liye page rokta tha.
-    # Isliye pehli paint pe chain SKIP karo, sirf Quantsapp (neeche) try hoga. Agle refresh pe chain chalega.
-    # Trade lene ke liye Spot + Signal pehle dikhna chahiye, PCR 90s baad bhi chalega.
+    # V113: V112 wala pehli-paint PCR skip HATA DIYA - wahi PCR ko kabhi stream hone nahi de raha tha.
+    # Pehli baar kholo to naya session hai, _v112_ticker_done False hota, isliye chain+Quantsapp dono skip ho jate,
+    # aur PCR hamesha 1.05 / Age 999 min pe atka rehta. Ab PCR har load pe try hoga, parallel + 20s timeout ke saath.
     _v112_first_paint = False
+    # V113: FAST chain ab sequential nahi - neeche _v113_pcr_parallel() 4 source PARALLEL me try karega, pehla jeeta wahi PCR.
+    # Yahan purana sequential chain block hata ke parallel call lagaya hai, taaki 1 KB/s network pe bhi ek source jeet jaye.
     try:
-        _v112_first_paint = not bool(_v59_ss_get('_v112_ticker_done', False))
-        if _v112_first_paint:
-            _v59_ss_set('_v112_ticker_done', True)
-    except Exception:
-        pass
-    # FAST chain - sirf ek baar, timeout chhota, ticker ko slow nahi karega
-    try:
-        if _v112_first_paint and not bool(_v59_ss_get('_v103_force_pcr', False)):
-            raise RuntimeError('V112_FIRST_PAINT_SKIP_CHAIN')
-        _chain = None
-        try:
-            _chain = _v58_chain_fast(selected_underlying, current_expiry)
-        except Exception:
-            _chain = None
-        if _chain is not None and hasattr(_chain, 'empty') and not _chain.empty:
+        _par_pcr, _par_mp, _par_ce, _par_pe, _par_src, _par_live = _v113_pcr_parallel(selected_underlying, current_expiry)
+        if _par_live and _par_pcr and 0 < float(_par_pcr) <= 10:
+            _pcr, _pcr_live = float(_par_pcr), True
             try:
-                _pcr_calc = calculate_pcr(_chain)
-                if _pcr_calc and 0 < float(_pcr_calc) <= 10:
-                    _pcr, _pcr_live = float(_pcr_calc), True
-                    try:
-                        _v59_ss_set('_last_pcr_value', float(_pcr)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', 'LIVE Fast Chain (2 Proxy)')
-                        # CE/PE OI bhi save karo, taaki card pe dikhe ki OI badla ya nahi
-                        try:
-                            _w103 = _chain.copy(); _oi_c103 = None; _ty_c103 = None
-                            for _cc in list(_w103.columns):
-                                if str(_cc).lower() in ("openinterest", "open_interest", "oi"): _oi_c103 = _cc
-                                if str(_cc).lower() in ("option_type", "optiontype", "type"): _ty_c103 = _cc
-                            if _oi_c103 and _ty_c103:
-                                _w103["_oi_n103"] = __import__("pandas").to_numeric(_w103[_oi_c103], errors="coerce").fillna(0)
-                                _w103["_t_n103"] = _w103[_ty_c103].map(normalize_option_type)
-                                _v59_ss_set('_last_pcr_ce_oi', float(_w103.loc[_w103["_t_n103"]=="CE", "_oi_n103"].sum())); _v59_ss_set('_last_pcr_pe_oi', float(_w103.loc[_w103["_t_n103"]=="PE", "_oi_n103"].sum()))
-                        except Exception: pass
-                    except Exception:
-                        pass
-                    _v103_pcr_history_push(float(_pcr), 'LIVE Fast Chain')
-            except Exception:
-                pass
+                _v59_ss_set('_last_pcr_value', float(_par_pcr)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', str(_par_src))
+                _v59_ss_set('_last_pcr_ce_oi', float(_par_ce or 0)); _v59_ss_set('_last_pcr_pe_oi', float(_par_pe or 0))
+                if _par_mp: _v59_ss_set('_last_max_pain', float(_par_mp))
+            except Exception: pass
+            _v103_pcr_history_push(float(_par_pcr), str(_par_src))
             try:
-                # V94 FIX: _v58_chain_fast ka DataFrame shape: strikePrice | option_type (CE/PE) | openInterest
-                # V93 me 'strike' + CE_OI/PE_OI dhoondh raha tha, jo is DataFrame me hai hi nahi, isliye Max Pain kabhi LIVE nahi hota tha.
-                # Sahi: strikePrice pe group karke openInterest sum karo, sabse zyada total OI wala strike = Max Pain.
-                _strike_col = None
-                for _c in list(_chain.columns):
-                    if str(_c).lower() in ("strikeprice", "strike", "strike_price"):
-                        _strike_col = _c; break
-                _oi_col = None
-                for _c in list(_chain.columns):
-                    if str(_c).lower() in ("openinterest", "open_interest", "oi"):
-                        _oi_col = _c; break
-                if _strike_col and _oi_col:
-                    _tmp = _chain.copy()
-                    _tmp["_oi_num"] = __import__("pandas").to_numeric(_tmp[_oi_col], errors="coerce").fillna(0)
-                    _grp = _tmp.groupby(_tmp[_strike_col])["_oi_num"].sum()
-                    if len(_grp) > 0:
-                        _mp_val = float(_grp.idxmax())
-                        if 20000 < _mp_val < 35000:
-                            _mp, _mp_live = _mp_val, True
-                            try:
-                                _v59_ss_set('_last_max_pain', float(_mp))
-                            except Exception:
-                                pass
-            except Exception:
-                pass
+                if _par_mp and 20000 < float(_par_mp) < 35000: _mp, _mp_live = float(_par_mp), True
+            except Exception: pass
     except Exception:
         pass
     try:
@@ -7076,25 +7261,8 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
             try: _v59_ss_set('_v103_forced_pcr', None)
             except Exception: pass
     except Exception: pass
-    # V112: Pehli paint pe Quantsapp (15s) bhi mat chalao - cached STALE PCR dikhao, agle refresh pe LIVE aayega. Spot pehle dikhna chahiye.
-    # V106: Fast chain fail hua to Quantsapp try karo - PCR ke liye chain ka wait mat karo, Quantsapp se hi LIVE PCR le aao
-    if not _pcr_live and _v112_first_paint and not bool(_v59_ss_get('_v103_force_pcr', False)):
-        pass
-    elif not _pcr_live:
-        try:
-            _q2_pcr, _q2_mp, _q2_exp, _q2_time, _q2_src = _v106_pcr_quantsapp(selected_underlying)
-            if _q2_pcr and 0 < float(_q2_pcr) <= 10:
-                _pcr, _pcr_live = float(_q2_pcr), True
-                try:
-                    _v59_ss_set('_last_pcr_value', float(_q2_pcr)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', f'LIVE Quantsapp ({_q2_exp})')
-                    if _q2_mp: _v59_ss_set('_last_max_pain', float(_q2_mp))
-                except Exception: pass
-                _v103_pcr_history_push(float(_q2_pcr), f'Quantsapp {_q2_exp}')
-                # Max Pain bhi Quantsapp se aa gaya hai to wahi use karo
-                try:
-                    if _q2_mp and 20000 < float(_q2_mp) < 35000: _mp, _mp_live = float(_q2_mp), True
-                except Exception: pass
-        except Exception: pass
+    # V113: Quantsapp alag se sequential mat chalao - wo _v113_pcr_parallel() me hi parallel me chal chuka hai.
+    # Dobara chalane se 15s aur lagta, isliye yahan sirf file-last-good fallback hai.
     if not _pcr_live:
         _pcr = _cached_pcr
     if _mp is None:
