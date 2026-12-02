@@ -217,10 +217,24 @@ def _v59_mem_cache(ttl=30):
                         pass
                     return _val
             _val = fn(*a, **kw)
+            # V110 STREAMING FIX: Failure ko cache mat karo - warna 1 fail hone pe sabko wahi purana/None milta rahega
+            # Sirf tab cache karo jab result me asli price ho. Dict me price=None ya FEED_BLOCKED ho to cache mat karo.
             try:
-                _V59_MEM_CACHE[_key] = (_val, _now)
+                _is_fail110 = False
+                if isinstance(_val, dict):
+                    if _val.get("price") is None and "price" in _val:
+                        _is_fail110 = True
+                    if str(_val.get("status","")).upper() in ("FEED_BLOCKED_NO_TRADE","ALL_FAILED"):
+                        _is_fail110 = True
+                if _val is None:
+                    _is_fail110 = True
+                if not _is_fail110:
+                    _V59_MEM_CACHE[_key] = (_val, _now)
             except Exception:
-                pass
+                try:
+                    _V59_MEM_CACHE[_key] = (_val, _now)
+                except Exception:
+                    pass
             return _val
         return _wrap
     return _deco
@@ -1343,6 +1357,9 @@ def _v84_clear_all_caches():
 
 def _v84_do_refresh(section="ticker"):
     """REFRESH button ka kaam - V109: Sirf us section ka cache saaf karo, pura page mat saaf karo. Pehle sab saaf hota tha, isliye 5 min lagta tha."""
+    # V110: Section clear ke andar hi _V59_MEM_CACHE saaf ho jayega, par double-safe yahan bhi
+    try: _v110_clear_mem_cache(str(section or "ticker"))
+    except Exception: pass
     try: _v109_clear_section(str(section or "ticker"))
     except Exception: pass
     try:
@@ -1435,6 +1452,37 @@ def _v84_refresh_bar(suffix):
 # Purana "Click REFRESH" wala caption hataya - usme button dikhta hi nahi tha jab scroll karte the, isliye user ko lagta tha button hi nahi hai.
 try:
     _v84_refresh_bar("top")
+except Exception:
+    pass
+
+# V110 STREAMING FIX - TOP TIMER: Pehle timer sirf neeche Live Position Exit Monitor (line ~13377) me tha.
+# User upar ticker dekh raha hota hai, wahan scroll hi nahi karta, to timer kabhi load hi nahi hota tha = numbers frozen lagte the.
+# Ab timer TOP pe bhi lagega, taaki ticker bhi khud refresh ho. Fragment/autorefresh wapas nahi laye (wohi crash laate the),
+# ye wahi pull-down wala reload hai, bas automatic + iframe load ka wait nahi karta.
+try:
+    _ps110_top = st.session_state.get('persistent_settings', {}) if isinstance(st.session_state.get('persistent_settings', {}), dict) else {}
+    _ar_en110 = bool(_ps110_top.get('auto_refresh_enabled', True))
+    if _ar_en110:
+        _has_pos110 = False
+        try:
+            _has_pos110 = bool(st.session_state.get('paper_portfolio', {}).get('positions'))
+        except Exception:
+            _has_pos110 = False
+        _iv110_top = 90 if _has_pos110 else 120
+        # Trading hours ke bahar 300s, warna 90/120s - 60s se kam mat rakho, cache + 40s load pe loop ban jayega
+        try:
+            _now110 = datetime.now(IST); _mins110 = _now110.hour*60 + _now110.minute
+            if _mins110 < 555 or _mins110 > 935:
+                _iv110_top = 300
+        except Exception:
+            pass
+        _ok110_top = _v102_auto_refresh_timer(interval_sec=_iv110_top, enabled=True, has_position=_has_pos110)
+        if _ok110_top:
+            st.caption(f"🟢 LIVE STREAMING ON - Page har {_iv110_top}s me khud refresh hoga | Position {'hai' if _has_pos110 else 'nahi hai'} | Tab khula rakho, phone sleep hone pe timer ruk jayega")
+        else:
+            st.caption("⏸️ Auto Refresh timer nahi laga - REFRESH button se update karo")
+    else:
+        st.caption("⏸️ Auto Refresh OFF hai (Sidebar se ON karo)")
 except Exception:
     pass
 
@@ -4739,8 +4787,53 @@ def _v110_final_decision(old_score_14, candle_score_3, location_score_2, vol_oi_
 # - GIFT cache: Gift 60s me fetch hua hai to dobara 5 source parallel mat maaro, cache se dikhao. Gift ka REFRESH dabane pe hi fresh lao.
 # - LIMIT (jhooth nahi): Button dabane pe page ka header dobara dikhega hi (Streamlit ka rule hai), par data load 5 min nahi hoga, kyunki baaki section cache se 0s me aayenge. Sirf jis section ka REFRESH dabaya hai, uska 8-10s lagega.
 # =====================================================================
+def _v110_clear_mem_cache(section="ticker"):
+    """V110: _V59_MEM_CACHE hi asli jad tha - REFRESH isko saaf hi nahi karta tha, isliye purana number wapas aata tha.
+    Sirf us section se judi keys saaf karo, pura dict mat udao taaki dusra section slow na ho."""
+    try:
+        _s110 = str(section or "ticker").lower()
+        _keys110 = list(_V59_MEM_CACHE.keys())
+        for _k110 in _keys110:
+            try:
+                _ks110 = str(_k110).lower()
+            except Exception:
+                continue
+            _match110 = False
+            if _s110 in ("all", "ticker", "spot"):
+                if any(_x in _ks110 for _x in ("fetch_verified_spot","get_spot","spot","vix","get_india_vix","_v93_get","_v88_get")):
+                    _match110 = True
+            if _s110 in ("all", "pcr", "ticker"):
+                if any(_x in _ks110 for _x in ("pcr","chain","maxpain","gex","get_chain")):
+                    _match110 = True
+            if _s110 in ("all", "gift", "ticker"):
+                if "gift" in _ks110 or "global" in _ks110 or "macro" in _ks110:
+                    _match110 = True
+            if _s110 in ("all", "vix", "ticker"):
+                if "vix" in _ks110:
+                    _match110 = True
+            if _s110 == "all":
+                _match110 = True
+            if _match110:
+                try:
+                    del _V59_MEM_CACHE[_k110]
+                except Exception:
+                    pass
+        # Spot ka global cache bhi yahin saaf karo - _v109 me alag se bhi hota hai, double-safe
+        if _s110 in ("all", "ticker", "spot"):
+            try:
+                _V92_SPOT_CACHE.update({"spot": None, "src": "", "ts": 0.0, "time_str": ""})
+            except Exception:
+                pass
+    except Exception:
+        pass
+
 def _v109_clear_section(section="pcr"):
     """Sirf us section ka cache saaf karo, pura page mat saaf karo."""
+    # V110: Pehle mem-cache saaf karo - nahi to REFRESH ke baad bhi wahi purana number aayega
+    try:
+        _v110_clear_mem_cache(str(section or "pcr"))
+    except Exception:
+        pass
     try:
         _s109 = str(section).lower()
         if _s109 in ("pcr", "ticker"):
@@ -4984,6 +5077,11 @@ def _v106_pcr_quantsapp(symbol="NIFTY"):
 # =====================================================================
 def _v105_clear_all_caches():
     """REFRESH ka matlab - SAB cache saaf, sirf 3 nahi. Taaki REFRESH ke baad wahi purana number na aaye."""
+    # V110: Sabse pehle _V59_MEM_CACHE saaf karo - yehi REFRESH ko dead bana raha tha
+    try:
+        _V59_MEM_CACHE.clear()
+    except Exception:
+        pass
     try:
         # Spot caches
         try:
@@ -5249,7 +5347,10 @@ def _v102_auto_refresh_timer(interval_sec=60, enabled=True, has_position=False):
             import streamlit.components.v1 as _comp102
             # Parent reload - yehi pull-down hai, bas automatic. Height 0, dikhega nahi.
             # V105: Timer window load ke baad shuru hoga, page load ke beech me nahi. Pehle timer load ke beech me fire hota tha, isliye page kabhi settle nahi hota tha.
-            _js105 = f"<script>window.addEventListener('load', function(){{ setTimeout(function(){{ try{{ window.parent.location.reload(); }}catch(e){{ window.location.reload(); }} }}, {_iv*1000}); }});</script>"
+            # V110 STREAMING FIX: Pehle window 'load' ka wait karta tha, par Streamlit ke iframe me load event
+            # aksar pehle hi fire ho chuka hota hai, isliye timer kabhi shuru hi nahi hota tha = streaming dead.
+            # Ab seedha setTimeout lagao, load ka wait mat karo. Iframe load hona hi matlab page load ho gaya.
+            _js105 = f"<script>setTimeout(function(){{ try{{ window.top.location.reload(); }}catch(e1){{ try{{ window.parent.location.reload(); }}catch(e2){{ window.location.reload(); }} }} }}, {_iv*1000});</script>"
             _comp102.html(_js105, height=0)
             return True
         except Exception:
