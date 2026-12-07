@@ -1,3 +1,7 @@
+# ===== V117 TELEGRAM Q&A ON-DEMAND =====
+# V117: Telegram Q&A sirf button dabane pe, background polling nahi - warna app slow hoga
+# ===== V116 TRADE Q&A + V115 MARKET VIEW =====
+# V116: Trade Q&A - Kya lena, Kab lena, Kab nikalna - same matrix se fast answer
 # ===== V115 MARKET VIEW ENGINE + V114 AUTO RULE + CAS 2.0 =====
 # V115: Market View - Opening se Last Candle tak - Sideways/Bullish/Bearish + Permutation + Future Expectation
 # ===== V114 AUTO RULE ENGINE + CAS 2.0 (7-Dec-2026) + V7 AUTO-HEAL =====
@@ -1948,6 +1952,431 @@ def render_market_view_sidebar():
                     _st.write(f"**Action:** {v['action']}")
     except Exception:
         pass
+
+
+# V116 TRADE Q&A ENGINE - Kya lena hai, Kab lena hai, Kab nikalna hai
+TRADE_QA_CONFIG = {
+    "version": "V116-2026-12-07",
+    "cache_sec": 60,
+    "use_same_matrix": True,
+}
+
+def _qa_parse_question(q):
+    low = (q or "").lower()
+    symbol = "NIFTY"
+    for s in ["BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "NIFTY"]:
+        if s.lower() in low:
+            symbol = s
+            break
+    # Strike nikalna - 25800, 25,800, 56000
+    import re as _re
+    strike = None
+    m = _re.search(r"(\d{4,5})\s*(ce|pe|call|put)?", low)
+    if m:
+        try:
+            strike = int(m.group(1))
+        except Exception:
+            strike = None
+    # Intent
+    intent = "general"
+    if any(x in low for x in ["nikal", "exit", "sell kar", "bahar", "band kar", "square off", "kab niklu", "kab nikalna", "hold karu", "rakhu ya nikal"]):
+        intent = "exit"
+    elif any(x in low for x in ["sl", "stop loss", "stop-loss", "stoploss"]):
+        intent = "sl"
+    elif any(x in low for x in ["target", "t1", "t2", "kitna jayega", "kaha tak"]):
+        intent = "target"
+    elif any(x in low for x in ["ce ya pe", "call ya put", "ce lu", "pe lu", "kya lu", "kya lena", "ce lena", "pe lena", "call lena", "put lena"]):
+        intent = "ce_pe"
+    elif any(x in low for x in ["kab lu", "kab lena", "kab entry", "entry kab", "abhi lu", "abhi lena", "lu ya wait", "wait karu", "trade lu"]):
+        intent = "entry_timing"
+    elif any(x in low for x in ["sideways", "bullish", "bearish", "market kaisa", "view kya"]):
+        intent = "view"
+    elif any(x in low for x in ["kitna lot", "kitna qty", "kitna paisa", "lot size", "qty"]):
+        intent = "qty"
+    # CE / PE mention
+    side_asked = None
+    if "ce" in low or "call" in low:
+        side_asked = "CE"
+    if "pe" in low or "put" in low:
+        side_asked = "PE"
+    return {"symbol": symbol, "intent": intent, "strike": strike, "side_asked": side_asked, "raw": q, "low": low}
+
+def _qa_get_cached_view(symbol):
+    import time as _tm
+    try:
+        import streamlit as _st
+        key = f"qa_view_{symbol}"
+        ts_key = f"qa_view_ts_{symbol}"
+        now = _tm.time()
+        if key in _st.session_state and (now - float(_st.session_state.get(ts_key, 0))) < TRADE_QA_CONFIG["cache_sec"]:
+            return _st.session_state.get(key)
+        view = compute_market_view(symbol)
+        _st.session_state[key] = view
+        _st.session_state[ts_key] = now
+        return view
+    except Exception:
+        try:
+            return compute_market_view(symbol)
+        except Exception:
+            return None
+
+def _qa_get_option_ltp(symbol, strike, opt_type, expiry=""):
+    try:
+        if "get_broker_matched_ltp_FINAL" in globals():
+            ltp, src, ok, _ = get_broker_matched_ltp_FINAL(symbol, strike, opt_type, expiry)
+            if ok and ltp and ltp > 0:
+                return float(ltp), src
+    except Exception:
+        pass
+    try:
+        if "get_angel_ltp_100pct_broker_match" in globals():
+            ltp, src, ok = get_angel_ltp_100pct_broker_match(symbol, strike, opt_type, expiry)
+            if ok and ltp and ltp > 0:
+                return float(ltp), src
+    except Exception:
+        pass
+    return None, "N/A"
+
+def answer_trade_question(question, symbol_hint=None):
+    parsed = _qa_parse_question(question)
+    symbol = symbol_hint or parsed["symbol"]
+    intent = parsed["intent"]
+    strike_asked = parsed["strike"]
+    side_asked = parsed["side_asked"]
+    view = _qa_get_cached_view(symbol)
+    if not view:
+        return {"headline": "View load nahi hua - dobara pucho", "action": "WAIT KARO", "colour": "yellow", "confidence": 0, "details": ["Market View load nahi hua, 1 min baad phir pucho."], "entry": "-", "sl": "-", "t1": "-", "t2": "-", "reasons": [], "invalidation": "View nahi mila"}
+    score = view["total_score"]
+    regime = view["regime"]
+    last = view["last"]
+    vwap = view["vwap"]
+    support = view["support"]
+    resistance = view["resistance"]
+    atr = view["atr"] if view["atr"] else last * 0.002
+    # Base direction
+    if score >= 40:
+        direction, dir_action = "CE", "BUY KARO - CE"
+        dir_colour = "green"
+    elif score <= -40:
+        direction, dir_action = "PE", "BUY KARO - PE"
+        dir_colour = "red"
+    else:
+        direction, dir_action = "NO TRADE", "HOLD KARO - NO TRADE"
+        dir_colour = "yellow"
+    # Confidence - score se + block agreement se
+    conf = int(min(92, max(15, 50 + abs(score) * 0.45)))
+    if view.get("special", "").startswith("CONFLICT") or "CONFLICT" in view.get("special", ""):
+        conf = max(15, conf - 25)
+    # Strike - agar user ne diya to wahi, warna ATM ke paas
+    if strike_asked:
+        strike = strike_asked
+    else:
+        step = 50
+        try:
+            step = INDEX_METADATA.get(symbol, {}).get("step", 50)
+        except Exception:
+            step = 50
+        strike = int(round(last / step) * step)
+    opt_type = direction if direction in ["CE", "PE"] else (side_asked or "CE")
+    # Option LTP try
+    opt_ltp, opt_src = _qa_get_option_ltp(symbol, strike, opt_type, "")
+    # Spot levels se option levels ka andaaza
+    if direction == "CE":
+        spot_sl = max(vwap, support, last - atr * 0.6)
+        spot_t1 = last + atr * 0.8
+        spot_t2 = resistance if resistance > last else last + atr * 1.5
+        entry_spot = f"{last:,.0f} ke paas, VWAP {vwap:,.0f} ke upar rahe to"
+    elif direction == "PE":
+        spot_sl = min(vwap, resistance, last + atr * 0.6)
+        spot_t1 = last - atr * 0.8
+        spot_t2 = support if support < last else last - atr * 1.5
+        entry_spot = f"{last:,.0f} ke paas, VWAP {vwap:,.0f} ke neeche rahe to"
+    else:
+        spot_sl = vwap
+        spot_t1 = resistance
+        spot_t2 = support
+        entry_spot = f"Abhi entry mat lo, {resistance:,.0f} ke upar ya {support:,.0f} ke neeche breakout ka wait karo"
+    # Entry timing - abhi lo ya wait
+    if direction != "NO TRADE":
+        dist_vwap_pct = abs(last - vwap) / vwap * 100 if vwap else 0
+        if dist_vwap_pct < 0.15:
+            timing = "ABHI LO - Price VWAP ke paas hai, yehi best entry zone hai"
+        elif direction == "CE" and last > vwap and last < resistance:
+            timing = f"ABHI LE SAKTE HO, par thoda pullback {vwap:,.0f} tak aaye to aur achha entry milega. Chase mat karo."
+        elif direction == "PE" and last < vwap and last > support:
+            timing = f"ABHI LE SAKTE HO, par thoda pullback {vwap:,.0f} tak aaye to aur achha entry milega."
+        else:
+            timing = f"WAIT KARO - Price {last:,.0f} VWAP {vwap:,.0f} se bahut door hai, pullback pe lo. Abhi chase karoge to SL khaoge."
+    else:
+        timing = "WAIT KARO - Sideways hai, breakout ke bina entry mat lo"
+    # Reasons - same matrix se
+    reasons = []
+    for k, b in view["blocks"].items():
+        sig = view["sigs"][k]
+        reasons.append(f"{b['label']}: {sig} ({b['score']:+d}) - {b['reasons'][0] if b['reasons'] else ''}")
+    # Intent ke hisab se headline
+    if intent == "ce_pe":
+        if direction == "NO TRADE":
+            headline = f"{symbol} me abhi CE bhi nahi, PE bhi nahi - SIDEWAYS hai, NO TRADE"
+        elif side_asked and side_asked != direction:
+            headline = f"GALAT SIDE - Tu {side_asked} puch raha hai, matrix bol raha hai {direction} lo. {side_asked} loge to ulta jayega."
+        else:
+            headline = f"{symbol} me {direction} lo - {regime}"
+    elif intent == "entry_timing":
+        headline = f"{symbol} - {timing}"
+    elif intent == "exit":
+        # Portfolio me position hai kya?
+        try:
+            import streamlit as _st2
+            port = _v80_get_portfolio() if "_v80_get_portfolio" in globals() else {"positions": {}}
+            poss = port.get("positions", {}) if isinstance(port, dict) else {}
+            my_pos = [p for p in poss.values() if str(p.get("symbol", "")).upper() == symbol] if poss else []
+            if my_pos:
+                p0 = my_pos[0]
+                headline = f"TERI POSITION HAI - {symbol} {p0.get('strike')} {p0.get('option_type')} Entry {p0.get('entry_price')} - View abhi {regime} hai, isliye {'HOLD KARO' if (direction in [p0.get('option_type')] or direction=='NO TRADE') else 'NIKAL JAO - View ulta ho gaya hai'}"
+            else:
+                headline = f"Abhi teri koi open position nahi dikh rahi {symbol} me - Naya trade ke liye: {dir_action}"
+        except Exception:
+            headline = f"{symbol} - Exit rule: {dir_action} | View {regime}"
+    elif intent == "sl":
+        headline = f"{symbol} {direction} ka SL - Spot {spot_sl:,.0f} ke neeche / upar. Isse neeche close hua to nikal jao."
+    elif intent == "target":
+        headline = f"{symbol} {direction} ka Target - T1 Spot {spot_t1:,.0f}, T2 Spot {spot_t2:,.0f}"
+    elif intent == "view":
+        headline = f"{symbol} ka View - {regime} | Score {score:+.0f}"
+    elif intent == "qty":
+        headline = f"{symbol} me 1 lot se shuru karo, confidence {conf}% hai. 2 lot tabhi lo jab score 70+ ho."
+    else:
+        headline = f"{symbol} - {dir_action} | {regime} | Score {score:+.0f}"
+    invalidation = f"Agar price VWAP {vwap:,.0f} ke opposite side close ho jaye ya {view.get('special','')[:80]} badle, to ye jawab badal jayega. Tab dobara puchna."
+    # Option LTP display
+    if opt_ltp:
+        entry_txt = f"{symbol} {strike} {opt_type} @ ₹{opt_ltp:.2f} (Live) | Spot {entry_spot}"
+        sl_txt = f"Option SL ₹{opt_ltp*0.75:.2f} (25% SL) | Spot SL {spot_sl:,.0f}"
+        t1_txt = f"Option T1 ₹{opt_ltp*1.4:.2f} | Spot T1 {spot_t1:,.0f}"
+        t2_txt = f"Option T2 ₹{opt_ltp*1.8:.2f} | Spot T2 {spot_t2:,.0f}"
+    else:
+        entry_txt = f"Spot {entry_spot} | Option LTP live nahi mila, Spot level se entry lo"
+        sl_txt = f"Spot SL {spot_sl:,.0f}"
+        t1_txt = f"Spot T1 {spot_t1:,.0f}"
+        t2_txt = f"Spot T2 {spot_t2:,.0f}"
+    return {
+        "headline": headline, "action": dir_action, "colour": dir_colour, "confidence": conf,
+        "symbol": symbol, "strike": strike, "opt_type": opt_type, "direction": direction,
+        "timing": timing, "entry": entry_txt, "sl": sl_txt, "t1": t1_txt, "t2": t2_txt,
+        "reasons": reasons, "details": [f"View: {regime}", f"Score: {score:+.0f} | RSI {view['rsi']:.0f} | PCR {view['pcr'] if view['pcr'] is not None else 'N/A'} | VIX {view['vix'] if view['vix'] is not None else 'N/A'}", f"Future: {view['future'][:250]}"],
+        "invalidation": invalidation, "view": view,
+    }
+
+def render_trade_qa_panel():
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 💬 Trade Q&A - Kya Lena Hai, Kab Lena Hai, Kab Nikalna Hai?")
+        _st.caption("Ye wahi Market View wala calculative matrix use karta hai - Trend, Momentum, Volatility, Sentiment, Flow, Day Shape + Permutation. Ek line me pucho, AI fast answer dega, 60 sec tak ka cached view use karega taaki fast rahe.")
+        # Quick questions - tap karte hi answer
+        _st.caption("**Quick sawal - tap karo:**")
+        qc1, qc2, qc3, qc4 = _st.columns(4)
+        quick = ""
+        with qc1:
+            if _st.button("NIFTY me CE lu ya PE?", key="qa_q1"):
+                quick = "NIFTY me CE lu ya PE?"
+        with qc2:
+            if _st.button("Abhi entry lu ya wait karu?", key="qa_q2"):
+                quick = "NIFTY me abhi entry lu ya wait karu?"
+        with qc3:
+            if _st.button("Kab nikalna hai?", key="qa_q3"):
+                quick = "NIFTY me kab nikalna hai?"
+        with qc4:
+            if _st.button("SL aur Target kya hai?", key="qa_q4"):
+                quick = "NIFTY ka SL aur Target kya hai?"
+        q = _st.text_input("Apna sawal likho - jaise: NIFTY CE lu ya PE? / BANKNIFTY me kab entry karu? / Kab nikalna hai?", value=quick, key="qa_input", placeholder="NIFTY me CE lu ya PE?")
+        col_ask, col_sym = _st.columns([3, 1])
+        with col_ask:
+            ask = _st.button("🤖 AI se Pucho - Fast Answer", key="qa_ask_btn", use_container_width=True)
+        with col_sym:
+            sym_hint = _st.selectbox("Symbol", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"], index=0, key="qa_symbol")
+        # Agar quick button daba to usi ko question banao
+        final_q = q if q else quick
+        if (ask or quick) and final_q:
+            with _st.spinner("Matrix se calculate kar raha hu..."):
+                ans = answer_trade_question(final_q, symbol_hint=sym_hint)
+            # Headline card
+            if ans["colour"] == "green":
+                _st.success(f"**{ans['headline']}**")
+            elif ans["colour"] == "red":
+                _st.error(f"**{ans['headline']}**")
+            else:
+                _st.warning(f"**{ans['headline']}**")
+            _st.write(f"**ACTION: {ans['action']}** | Confidence {ans['confidence']}% | {ans['symbol']} {ans['strike']} {ans['opt_type']}")
+            _st.write(f"**⏰ Timing:** {ans['timing']}")
+            c1, c2 = _st.columns(2)
+            with c1:
+                _st.write(f"**🎯 Entry:** {ans['entry']}")
+                _st.write(f"**🛑 SL:** {ans['sl']}")
+            with c2:
+                _st.write(f"**🎯 T1:** {ans['t1']}")
+                _st.write(f"**🎯 T2:** {ans['t2']}")
+            _st.markdown("**Kyu? - Matrix ke reasons:**")
+            for r in ans["reasons"]:
+                _st.caption(f"• {r}")
+            for d in ans["details"]:
+                _st.caption(f"• {d}")
+            _st.info(f"**Kab jawab badlega:** {ans['invalidation']}")
+            # Save last QA in session for history
+            try:
+                hist = _st.session_state.get("trade_qa_history", [])
+                hist.append({"q": final_q, "a": ans["headline"], "time": ans["view"].get("time", "")})
+                _st.session_state["trade_qa_history"] = hist[-10:]
+                if hist:
+                    _st.caption("**Pichle sawal:**")
+                    for h in hist[-3:]:
+                        _st.caption(f"Q: {h['q']} → {h['a'][:100]}")
+            except Exception:
+                pass
+        elif ask and not final_q:
+            _st.warning("Pehle sawal likho ya upar se quick sawal dabao.")
+    except Exception as e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Trade Q&A load nahi hua: {str(e)[:120]}")
+        except Exception:
+            pass
+
+
+# V117 TELEGRAM Q&A - ON-DEMAND ONLY - Real-time polling NAHI, warna app slow hoga
+# SACH:
+# - Streamlit Cloud ka app 24x7 ON nahi rehta, sleep hota hai. Isliye Telegram bot ka
+#   real-time polling (har 2 sec me getUpdates) is file me daala to app hang / 5 min load / crash hoga.
+# - Webhook ke liye alag hamesha-ON server chahiye, jo is app me nahi hai.
+# - ISLIYE V117 me sirf ON-DEMAND banaya hai: Tu app kholega, button dabayega, tabhi
+#   Telegram ke last 5 sawal check honge, wahi matrix se jawab jayega. Bina button ke
+#   koi background loop, koi polling, koi slow nahi hoga.
+# - Agar Telegram me sawal bheja aur app nahi khola, to jawab nahi jayega. Ye limitation hai, chupaya nahi.
+
+def _tgqa_get_updates(bot_token, offset=None):
+    try:
+        import requests as _rq
+        url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
+        params = {"timeout": 5, "limit": 5, "allowed_updates": ["message"]}
+        if offset is not None:
+            params["offset"] = offset
+        r = _rq.get(url, params=params, timeout=10)
+        if r.status_code == 200:
+            j = r.json()
+            if j.get("ok"):
+                return j.get("result", [])
+        return []
+    except Exception:
+        return []
+
+def _tgqa_is_question(text):
+    if not text:
+        return False
+    low = text.lower().strip()
+    if len(low) < 3:
+        return False
+    # Bot commands / test / alerts ko sawal mat samjho
+    if low.startswith("/"):
+        return False
+    keys = ["ce", "pe", "call", "put", "nifty", "banknifty", "sensex", "finnifty", "lu", "lena", "entry", "exit", "nikal", "sl", "target", "kab", "kya", "hold", "trade", "?"]
+    return any(k in low for k in keys)
+
+def run_telegram_qa_on_demand():
+    """Button dabane pe hi chalega. Returns list of answered."""
+    try:
+        import streamlit as _st
+        bot_token, chat_id = ("", "")
+        try:
+            if "get_telegram_keys" in globals():
+                bot_token, chat_id = get_telegram_keys()
+        except Exception:
+            bot_token, chat_id = "", ""
+        if not bot_token or not chat_id:
+            return {"ok": False, "msg": "Telegram token/chat ID nahi mila. Pehle Telegram settings me daalo."}
+        # Processed IDs - dobara jawab na jaye
+        done = set(_st.session_state.get("tg_qa_done_ids", []))
+        offset = _st.session_state.get("tg_qa_offset", None)
+        updates = _tgqa_get_updates(bot_token, offset)
+        if not updates:
+            return {"ok": True, "msg": "Telegram me koi naya sawal nahi mila.", "answered": []}
+        answered = []
+        max_id = offset
+        for u in updates:
+            try:
+                uid = int(u.get("update_id", 0))
+                if max_id is None or uid >= max_id:
+                    max_id = uid + 1
+                if uid in done:
+                    continue
+                msg = u.get("message", {}) or {}
+                text = str(msg.get("text", "") or "").strip()
+                # Sirf apne chat_id se aaye sawal ka jawab do, dusre ka nahi
+                from_id = str(msg.get("chat", {}).get("id", ""))
+                if chat_id and from_id and from_id != str(chat_id):
+                    continue
+                if not _tgqa_is_question(text):
+                    done.add(uid)
+                    continue
+                # Same matrix se jawab - answer_trade_question reuse
+                try:
+                    ans = answer_trade_question(text)
+                    reply = f"🤖 *Trade Q&A*\n\nQ: {text}\n\n*{ans.get('headline','')}*\n\nACTION: {ans.get('action','')}\nConfidence: {ans.get('confidence','')}% | {ans.get('symbol','')} {ans.get('strike','')} {ans.get('opt_type','')}\n\n⏰ {ans.get('timing','')}\n\n🎯 Entry: {ans.get('entry','')}\n🛑 SL: {ans.get('sl','')}\n🎯 T1: {ans.get('t1','')}\n🎯 T2: {ans.get('t2','')}\n\nKab badlega: {ans.get('invalidation','')[:150]}"
+                except Exception as e:
+                    reply = f"🤖 Trade Q&A fail hua: {str(e)[:100]}. App khol ke Q&A section me dobara pucho."
+                # Telegram pe bhejo - send_telegram_message reuse, par uska time filter exit ko allow karta hai
+                try:
+                    if "send_telegram_message" in globals():
+                        send_telegram_message(bot_token, chat_id, reply)
+                except Exception:
+                    pass
+                answered.append({"q": text, "reply": reply[:300]})
+                done.add(uid)
+            except Exception:
+                continue
+        _st.session_state["tg_qa_done_ids"] = list(done)[-50:]
+        if max_id is not None:
+            _st.session_state["tg_qa_offset"] = max_id
+        # History
+        hist = _st.session_state.get("tg_qa_history", [])
+        hist.extend(answered)
+        _st.session_state["tg_qa_history"] = hist[-10:]
+        if answered:
+            return {"ok": True, "msg": f"{len(answered)} sawal ka jawab Telegram pe bhej diya.", "answered": answered}
+        return {"ok": True, "msg": "Naye sawal nahi mile ya sab pehle jawab de diye.", "answered": []}
+    except Exception as e:
+        return {"ok": False, "msg": f"Fail: {str(e)[:120]}"}
+
+def render_telegram_qa_panel():
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 📱 Telegram Q&A - On-Demand (Real-time Nahi)")
+        _st.caption("Telegram me likh de - 'NIFTY CE ya PE?' - fir app khol ke neeche wala button daba de. Tabhi jawab jayega. Bina button ke koi background polling nahi chalegi, isliye app slow nahi hoga.")
+        _st.caption("Limit samajh le: App band hai to Telegram bot turant jawab nahi dega. Turant jawab ke liye alag hamesha-ON server chahiye, jo is Streamlit app me nahi hai. Ye on-demand hi safe tarika hai.")
+        if _st.button("📩 Telegram ke Sawal Check Karo + Jawab Bhejo", key="tg_qa_check_btn"):
+            with _st.spinner("Telegram ke last 5 message check kar raha hu..."):
+                res = run_telegram_qa_on_demand()
+            if res.get("ok"):
+                _st.success(res.get("msg", "Ho gaya"))
+            else:
+                _st.error(res.get("msg", "Fail"))
+            for a in res.get("answered", []) or []:
+                _st.write(f"**Q:** {a.get('q')}")
+                _st.caption(a.get("reply", "")[:300])
+        # History
+        hist = _st.session_state.get("tg_qa_history", [])
+        if hist:
+            _st.caption("Pichle Telegram jawab:")
+            for h in hist[-3:]:
+                _st.caption(f"Q: {h.get('q','')[:80]}")
+        _st.caption("Test karne ke liye: Telegram me bot ko 'NIFTY me CE lu ya PE?' bhej, fir yahan button daba. 10 sec me jawab aa jayega.")
+    except Exception as e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Telegram Q&A load nahi hua: {str(e)[:120]}")
+        except Exception:
+            pass
 
 
 UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"]
@@ -15249,6 +15678,18 @@ except Exception:
     pass
 try:
     render_market_view_panel("NIFTY")
+except Exception:
+    pass
+
+# ===== V116 TRADE Q&A - Auto Start =====
+try:
+    render_trade_qa_panel()
+except Exception:
+    pass
+
+# ===== V117 TELEGRAM Q&A - Auto Start (sirf UI, polling nahi) =====
+try:
+    render_telegram_qa_panel()
 except Exception:
     pass
 
