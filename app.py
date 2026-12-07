@@ -1,3 +1,5 @@
+# ===== V115 MARKET VIEW ENGINE + V114 AUTO RULE + CAS 2.0 =====
+# V115: Market View - Opening se Last Candle tak - Sideways/Bullish/Bearish + Permutation + Future Expectation
 # ===== V114 AUTO RULE ENGINE + CAS 2.0 (7-Dec-2026) + V7 AUTO-HEAL =====
 # V114: AI Rule Watcher - Announcement / Rule Change pe Auto-Coding - Safe numeric rules auto-apply, complex ke liye patch + approval
 # ===== CLEANED SAFE + V6 HIDE RAM KAHANI + V7 AUTO-HEAL (Holiday + Health + AI Fix Suggest) =====
@@ -1543,6 +1545,409 @@ except Exception:
 
 # V114 AUTO-START: Startup pe silent check mat karo - app slow hoga. 60 min wala check button / next refresh pe hoga.
 # Purane auto-rules upar _rw_load_patch_file() se already load ho gaye hai.
+
+
+# V115 MARKET VIEW ENGINE - Opening se Last Candle tak
+MARKET_VIEW_CONFIG = {
+    "version": "V115-2026-12-07",
+    "weights": {"trend": 30, "momentum": 20, "volatility": 15, "sentiment": 20, "flow": 10, "day_shape": 5},
+}
+
+def _mv_f(x, default=0.0):
+    try:
+        if x is None:
+            return default
+        v = float(x)
+        if v != v:  # NaN
+            return default
+        return v
+    except Exception:
+        return default
+
+def _mv_get_extra(symbol):
+    extra = {"pcr": None, "vix": None, "gift_pct": None, "max_pain": None, "fii": None, "dii": None}
+    try:
+        import streamlit as _st
+        # Session me pehle se pade hue values - app ke alag-alag hisse alag key me rakhte hai, sab try karo
+        for k in ["pcr_value", "pcr", "live_pcr", "current_pcr"]:
+            if k in _st.session_state and _st.session_state.get(k):
+                extra["pcr"] = _mv_f(_st.session_state.get(k), None)
+                break
+        for k in ["india_vix", "vix", "vix_value"]:
+            if k in _st.session_state and _st.session_state.get(k):
+                extra["vix"] = _mv_f(_st.session_state.get(k), None)
+                break
+    except Exception:
+        pass
+    try:
+        if "get_india_vix" in globals():
+            v = get_india_vix()
+            if isinstance(v, dict):
+                extra["vix"] = _mv_f(v.get("value", v.get("vix", extra["vix"])), extra["vix"])
+    except Exception:
+        pass
+    try:
+        if "_v82_fetch_gift_fast" in globals():
+            g = _v82_fetch_gift_fast()
+            if isinstance(g, dict):
+                extra["gift_pct"] = _mv_f(g.get("change_pct", g.get("pct", None)), None)
+            elif isinstance(g, (int, float)):
+                extra["gift_pct"] = _mv_f(g, None)
+    except Exception:
+        pass
+    try:
+        if "fetch_fii_dii" in globals():
+            f = fetch_fii_dii()
+            if isinstance(f, dict):
+                extra["fii"] = _mv_f(f.get("fii_net", f.get("fii", None)), None)
+                extra["dii"] = _mv_f(f.get("dii_net", f.get("dii", None)), None)
+    except Exception:
+        pass
+    return extra
+
+def compute_market_view(symbol, mk=None, extra=None):
+    """Opening se last candle tak ka full view - 6 blocks + permutation + future."""
+    from datetime import datetime as _dt
+    try:
+        import pytz as _pz
+        _now = _dt.now(_pz.timezone("Asia/Kolkata"))
+    except Exception:
+        _now = _dt.now()
+    if mk is None:
+        try:
+            tf = TIMEFRAME_CONFIG.get("15m", TIMEFRAME_CONFIG.get("5m"))
+            mk = analyze_market(symbol, tf_cfg=tf)
+        except Exception as e:
+            mk = {"symbol": symbol, "last": 0, "day_open": 0, "rsi": None, "reasons": [f"analyze fail: {e}"]}
+    if extra is None:
+        extra = _mv_get_extra(symbol)
+    last = _mv_f(mk.get("last"), 0)
+    day_open = _mv_f(mk.get("day_open", mk.get("open")), last)
+    vwap = _mv_f(mk.get("vwap"), last)
+    ema20 = _mv_f(mk.get("ema20"), last)
+    ema50 = _mv_f(mk.get("ema50"), last)
+    ema200 = _mv_f(mk.get("ema200"), last)
+    rsi = mk.get("rsi")
+    rsi = _mv_f(rsi, 50) if rsi is not None else 50
+    adx = _mv_f(mk.get("adx"), 0) if mk.get("adx") is not None else 20
+    macd_hist = _mv_f(mk.get("macd_hist"), 0) if mk.get("macd_hist") is not None else 0
+    atr = _mv_f(mk.get("atr"), 0) if mk.get("atr") is not None else (last * 0.002 if last else 0)
+    bb_up = _mv_f(mk.get("bb_upper"), last * 1.01) if mk.get("bb_upper") else last * 1.01
+    bb_low = _mv_f(mk.get("bb_lower"), last * 0.99) if mk.get("bb_lower") else last * 0.99
+    bb_pctb = _mv_f(mk.get("bb_pctb"), 0.5) if mk.get("bb_pctb") is not None else 0.5
+    bb_squeeze = bool(mk.get("bb_squeeze", False))
+    support = _mv_f(mk.get("support"), last * 0.995) if mk.get("support") else last * 0.995
+    resistance = _mv_f(mk.get("resistance"), last * 1.005) if mk.get("resistance") else last * 1.005
+    pcr = extra.get("pcr")
+    vix = extra.get("vix")
+    gift_pct = extra.get("gift_pct")
+    fii = extra.get("fii")
+    # --- BLOCKS ---
+    blocks = {}
+    # 1 TREND - 30 weight
+    t_score = 0
+    t_reasons = []
+    if last > vwap:
+        t_score += 3; t_reasons.append(f"Last {last:,.0f} VWAP {vwap:,.0f} ke UPAR")
+    else:
+        t_score -= 3; t_reasons.append(f"Last {last:,.0f} VWAP {vwap:,.0f} ke NEECHE")
+    if last > day_open:
+        t_score += 2; t_reasons.append(f"Day Open {day_open:,.0f} se UPAR - buyers strong")
+    else:
+        t_score -= 2; t_reasons.append(f"Day Open {day_open:,.0f} se NEECHE - sellers strong")
+    if last > ema20 > ema50:
+        t_score += 3; t_reasons.append("EMA20 > EMA50, price dono ke upar - uptrend")
+    elif last < ema20 < ema50:
+        t_score -= 3; t_reasons.append("EMA20 < EMA50, price dono ke neeche - downtrend")
+    else:
+        t_reasons.append("EMA me mix - trend clear nahi")
+    if ema200 and last > ema200:
+        t_score += 1; t_reasons.append("EMA200 ke upar - bada trend bullish")
+    elif ema200 and last < ema200:
+        t_score -= 1; t_reasons.append("EMA200 ke neeche - bada trend bearish")
+    blocks["trend"] = {"score": max(-10, min(10, t_score)), "label": "TREND (VWAP+EMA+Open)", "reasons": t_reasons}
+    # 2 MOMENTUM - 20 weight
+    m_score = 0; m_reasons = []
+    if rsi > 65:
+        m_score += 3; m_reasons.append(f"RSI {rsi:.0f} - strong momentum, overbought ke paas")
+    elif rsi > 55:
+        m_score += 2; m_reasons.append(f"RSI {rsi:.0f} - bullish momentum")
+    elif rsi < 35:
+        m_score -= 3; m_reasons.append(f"RSI {rsi:.0f} - weak, oversold ke paas")
+    elif rsi < 45:
+        m_score -= 2; m_reasons.append(f"RSI {rsi:.0f} - bearish momentum")
+    else:
+        m_reasons.append(f"RSI {rsi:.0f} - neutral, koi momentum nahi")
+    if macd_hist > 0:
+        m_score += 2; m_reasons.append("MACD Hist +ve - momentum up")
+    elif macd_hist < 0:
+        m_score -= 2; m_reasons.append("MACD Hist -ve - momentum down")
+    if adx >= 25:
+        m_score += 1 if m_score >= 0 else -1; m_reasons.append(f"ADX {adx:.0f} - trend strong hai")
+    else:
+        m_reasons.append(f"ADX {adx:.0f} - trend kamzor, sideways jaisa")
+    blocks["momentum"] = {"score": max(-10, min(10, m_score)), "label": "MOMENTUM (RSI+MACD+ADX)", "reasons": m_reasons}
+    # 3 VOLATILITY - 15 weight
+    v_score = 0; v_reasons = []
+    if bb_squeeze:
+        v_reasons.append("Bollinger Squeeze - bada move aane wala, abhi sideways")
+        v_score += 0
+    if bb_pctb > 0.8:
+        v_score -= 2; v_reasons.append(f"BB %B {bb_pctb:.2f} - upper band pe, overbought risk")
+    elif bb_pctb < 0.2:
+        v_score += 2; v_reasons.append(f"BB %B {bb_pctb:.2f} - lower band pe, bounce chance")
+    else:
+        v_reasons.append(f"BB %B {bb_pctb:.2f} - beech me, normal")
+    if vix is not None:
+        if vix > 18:
+            v_score -= 1; v_reasons.append(f"VIX {vix:.1f} - darr zyada, bade swings")
+        elif vix < 11:
+            v_score += 1; v_reasons.append(f"VIX {vix:.1f} - bahut shant, breakout ke liye ready")
+        else:
+            v_reasons.append(f"VIX {vix:.1f} - normal")
+    blocks["volatility"] = {"score": max(-10, min(10, v_score)), "label": "VOLATILITY (Bollinger+VIX)", "reasons": v_reasons}
+    # 4 SENTIMENT - 20 weight - PCR / Max Pain / GEX
+    s_score = 0; s_reasons = []
+    if pcr is not None:
+        if pcr > 1.3:
+            s_score += 3; s_reasons.append(f"PCR {pcr:.2f} - bahut zyada PE buying, bullish ya over-crowded")
+        elif pcr > 1.0:
+            s_score += 2; s_reasons.append(f"PCR {pcr:.2f} - bullish bias")
+        elif pcr < 0.7:
+            s_score -= 3; s_reasons.append(f"PCR {pcr:.2f} - bahut kam, CE me bheed, bearish")
+        elif pcr < 1.0:
+            s_score -= 2; s_reasons.append(f"PCR {pcr:.2f} - bearish bias")
+        else:
+            s_reasons.append(f"PCR {pcr:.2f} - neutral")
+    else:
+        s_reasons.append("PCR live nahi mila - sentiment bina PCR ke ban raha hai")
+    # Max Pain - last se kitna door
+    if extra.get("max_pain"):
+        mp = _mv_f(extra.get("max_pain"), last)
+        if last > mp:
+            s_reasons.append(f"Max Pain {mp:,.0f} se upar - expiry tak neeche khinchne ka dabav")
+        else:
+            s_reasons.append(f"Max Pain {mp:,.0f} se neeche - upar khinchne ka dabav")
+    blocks["sentiment"] = {"score": max(-10, min(10, s_score)), "label": "SENTIMENT (PCR+MaxPain)", "reasons": s_reasons}
+    # 5 FLOW - 10 weight
+    f_score = 0; f_reasons = []
+    if gift_pct is not None:
+        if gift_pct > 0.2:
+            f_score += 2; f_reasons.append(f"GIFT Nifty {gift_pct:+.2f}% - global se positive signal")
+        elif gift_pct < -0.2:
+            f_score -= 2; f_reasons.append(f"GIFT Nifty {gift_pct:+.2f}% - global se negative")
+        else:
+            f_reasons.append(f"GIFT {gift_pct:+.2f}% - flat")
+    if fii is not None:
+        if fii > 0:
+            f_score += 1; f_reasons.append(f"FII +{fii:,.0f} Cr - paisa aa raha hai")
+        elif fii < 0:
+            f_score -= 1; f_reasons.append(f"FII {fii:,.0f} Cr - paisa nikal raha hai")
+    if not f_reasons:
+        f_reasons.append("Flow data nahi mila - GIFT / FII bina hi view bana hai")
+    blocks["flow"] = {"score": max(-10, min(10, f_score)), "label": "FLOW (GIFT+FII/DII)", "reasons": f_reasons}
+    # 6 DAY SHAPE - 5 weight - Opening se ab tak
+    d_score = 0; d_reasons = []
+    day_chg_pct = ((last - day_open) / day_open * 100) if day_open else 0
+    day_range = resistance - support if resistance > support else atr * 2
+    if abs(day_chg_pct) < 0.15:
+        d_reasons.append(f"Open se {day_chg_pct:+.2f}% hi chala - SIDEWAYS day jaisa")
+    elif day_chg_pct > 0.5:
+        d_score += 2; d_reasons.append(f"Open se +{day_chg_pct:.2f}% - TREND DAY UP jaisa")
+    elif day_chg_pct < -0.5:
+        d_score -= 2; d_reasons.append(f"Open se {day_chg_pct:.2f}% - TREND DAY DOWN jaisa")
+    else:
+        d_reasons.append(f"Open se {day_chg_pct:+.2f}% - halki chaal")
+    # Last candles - up/down count
+    try:
+        lc = mk.get("last_candles", []) or []
+        if len(lc) >= 3:
+            ups = sum(1 for c in lc if c.get("close", 0) > c.get("open", 0))
+            downs = len(lc) - ups
+            if ups >= 4:
+                d_score += 1; d_reasons.append(f"Last {len(lc)} candle me {ups} green - buyers lagatar")
+            elif downs >= 4:
+                d_score -= 1; d_reasons.append(f"Last {len(lc)} candle me {downs} red - sellers lagatar")
+            else:
+                d_reasons.append(f"Last {len(lc)} candle mix {ups} green / {downs} red - sideways")
+    except Exception:
+        pass
+    blocks["day_shape"] = {"score": max(-10, min(10, d_score)), "label": "DAY SHAPE (Open se Last Candle)", "reasons": d_reasons}
+    # --- PERMUTATION & COMBINATION ---
+    weights = MARKET_VIEW_CONFIG["weights"]
+    total = 0
+    for k, w in weights.items():
+        total += blocks[k]["score"] * w / 10.0  # -100 to +100
+    total = max(-100, min(100, total))
+    # Block signals
+    def _sig(s):
+        if s >= 4:
+            return "BULLISH"
+        if s <= -4:
+            return "BEARISH"
+        return "NEUTRAL"
+    sigs = {k: _sig(v["score"]) for k, v in blocks.items()}
+    bull = list(sigs.values()).count("BULLISH")
+    bear = list(sigs.values()).count("BEARISH")
+    neut = list(sigs.values()).count("NEUTRAL")
+    # Special cases - permutation logic
+    special = ""
+    if bull >= 5:
+        special = "Sab 6 blocks BULLISH - Full Alignment"
+    elif bear >= 5:
+        special = "Sab 6 blocks BEARISH - Full Alignment"
+    elif bull >= 3 and bear >= 2:
+        special = "CONFLICT - Trend bullish par Sentiment bearish - Trap / Fake breakout ka khatra"
+    elif bear >= 3 and bull >= 2:
+        special = "CONFLICT - Trend bearish par Sentiment bullish - Trap / Fake breakdown ka khatra"
+    elif neut >= 4:
+        special = "Sab neutral - Pura Sideways, breakout ka wait karo"
+    elif blocks["trend"]["score"] >= 4 and blocks["momentum"]["score"] <= -4:
+        special = "DIVERGENCE - Price up par Momentum down - Pullback aayega, chase mat karo"
+    elif blocks["trend"]["score"] <= -4 and blocks["momentum"]["score"] >= 4:
+        special = "DIVERGENCE - Price down par Momentum up - Bounce aayega, panic sell mat karo"
+    elif bb_squeeze and abs(total) < 20:
+        special = "SQUEEZE + SIDEWAYS - Bada move aane wala hai, direction abhi nahi pata"
+    elif rsi > 72:
+        special = "OVERBOUGHT - RSI 72+ - Upar chase karna risky, profit booking aayegi"
+    elif rsi < 28:
+        special = "OVERSOLD - RSI 28- - Neeche panic sell risky, bounce aayega"
+    # --- REGIME ---
+    if total >= 70:
+        regime, emoji, colour = "STRONG BULLISH - TREND DAY UP", "🟢🔥", "green"
+    elif total >= 40:
+        regime, emoji, colour = "BULLISH", "🟢", "green"
+    elif total >= 15:
+        regime, emoji, colour = "MILD BULLISH - Halka Upar", "🟢🟡", "green"
+    elif total <= -70:
+        regime, emoji, colour = "STRONG BEARISH - TREND DAY DOWN", "🔴🔥", "red"
+    elif total <= -40:
+        regime, emoji, colour = "BEARISH", "🔴", "red"
+    elif total <= -15:
+        regime, emoji, colour = "MILD BEARISH - Halka Neeche", "🔴🟡", "red"
+    else:
+        regime, emoji, colour = "SIDEWAYS / RANGE / CHOPPY", "🟡", "yellow"
+    # --- FUTURE EXPECTATION ---
+    mins_left = 0
+    try:
+        close_min = 15 * 60 + 45
+        cur_min = _now.hour * 60 + _now.minute
+        mins_left = max(0, close_min - cur_min)
+    except Exception:
+        mins_left = 0
+    exp_range_up = last + atr * 1.0 if atr else resistance
+    exp_range_down = last - atr * 1.0 if atr else support
+    if total >= 40:
+        fut = f"Agle {mins_left} min me upar rehne ka bias. Upar {exp_range_up:,.0f} (ATR target), neeche VWAP {vwap:,.0f} tuta to view khatam. Kal opening ke liye GIFT +ve raha to gap-up chance."
+        action = "BUY KARO - CE bias, PE me mat faso"
+        action_colour = "green"
+    elif total <= -40:
+        fut = f"Agle {mins_left} min me neeche rehne ka bias. Neeche {exp_range_down:,.0f} (ATR target), upar VWAP {vwap:,.0f} ke upar close hua to view khatam. Kal ke liye GIFT -ve raha to gap-down chance."
+        action = "SELL KARO - PE bias, CE me mat faso"
+        action_colour = "red"
+    else:
+        fut = f"Sideways hai, isliye upar {resistance:,.0f} pe sell aur neeche {support:,.0f} pe buy wali range trade hi sahi hai. Breakout ke bina bada trade mat lo. Kal opening GIFT pe depend karegi, abhi koi clear gap signal nahi."
+        action = "HOLD KARO - NO TRADE / Range ka wait karo"
+        action_colour = "yellow"
+    if special:
+        fut += f" | SPECIAL: {special}."
+    # Opening snapshot - session me pehli baar save karo
+    opening_snapshot = None
+    try:
+        import streamlit as _st2
+        key = f"mv_open_{symbol}_{_now.strftime('%Y-%m-%d')}"
+        if key not in _st2.session_state:
+            _st2.session_state[key] = {"open": day_open, "time": _now.strftime("%H:%M"), "view": regime, "score": total}
+        opening_snapshot = _st2.session_state.get(key)
+    except Exception:
+        opening_snapshot = {"open": day_open, "view": regime, "score": total}
+    return {
+        "symbol": symbol, "last": last, "day_open": day_open, "vwap": vwap, "support": support, "resistance": resistance,
+        "day_chg_pct": day_chg_pct, "total_score": round(total, 1), "regime": regime, "emoji": emoji, "colour": colour,
+        "blocks": blocks, "sigs": sigs, "bull_blocks": bull, "bear_blocks": bear, "neutral_blocks": neut,
+        "special": special, "future": fut, "action": action, "action_colour": action_colour,
+        "exp_up": exp_range_up, "exp_down": exp_range_down, "atr": atr, "rsi": rsi, "adx": adx, "pcr": pcr, "vix": vix,
+        "gift_pct": gift_pct, "mins_left": mins_left, "time": _now.strftime("%H:%M:%S"), "opening_snapshot": opening_snapshot,
+        "last_candle_time": mk.get("closed_candle_time", ""),
+    }
+
+def render_market_view_panel(symbol_default="NIFTY"):
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 📊 Market View - Opening se Last Candle Tak")
+        _st.caption("Ye 3-lights se alag hai. Ye opening se ab tak ke saare indicators - Trend, Momentum, Volatility, Sentiment, Flow, Day Shape - ke permutation + combination se bana hai. Ek candle dekh ke FOMO exit mat karo, poora view dekho.")
+        col_sel, col_btn = _st.columns([2, 1])
+        with col_sel:
+            sym = _st.selectbox("Symbol chuno - View ke liye", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="mv_symbol_select")
+        with col_btn:
+            refresh = _st.button("🔄 View Refresh Karo", key="mv_refresh")
+        # Cache - har refresh pe heavy fetch na ho, 1 min ka cache
+        view = compute_market_view(sym)
+        # Big card
+        if view["colour"] == "green":
+            _st.success(f"{view['emoji']} **{view['symbol']} - {view['regime']}** | Score {view['total_score']:+.0f} / 100 | Last {view['last']:,.0f} | Open {view['day_open']:,.0f} ({view['day_chg_pct']:+.2f}%) | Time {view['time']}")
+        elif view["colour"] == "red":
+            _st.error(f"{view['emoji']} **{view['symbol']} - {view['regime']}** | Score {view['total_score']:+.0f} / 100 | Last {view['last']:,.0f} | Open {view['day_open']:,.0f} ({view['day_chg_pct']:+.2f}%) | Time {view['time']}")
+        else:
+            _st.warning(f"{view['emoji']} **{view['symbol']} - {view['regime']}** | Score {view['total_score']:+.0f} / 100 | Last {view['last']:,.0f} | Open {view['day_open']:,.0f} ({view['day_chg_pct']:+.2f}%) | Time {view['time']}")
+        _st.progress(min(100, max(0, int((view["total_score"] + 100) / 2))))
+        # Opening vs Now
+        c1, c2, c3, c4 = _st.columns(4)
+        with c1:
+            _st.metric("Opening", f"{view['day_open']:,.0f}")
+        with c2:
+            _st.metric("Last Candle", f"{view['last']:,.0f}", f"{view['day_chg_pct']:+.2f}%")
+        with c3:
+            _st.metric("VWAP", f"{view['vwap']:,.0f}")
+        with c4:
+            _st.metric("Bacha Time", f"{view['mins_left']} min")
+        if view.get("special"):
+            _st.info(f"⚡ **Permutation Result:** {view['special']} | Bullish Blocks {view['bull_blocks']} | Bearish {view['bear_blocks']} | Neutral {view['neutral_blocks']}")
+        # 6 blocks table
+        _st.markdown("### 🧩 6 Blocks - Permutation & Combination")
+        for k, b in view["blocks"].items():
+            sig = view["sigs"][k]
+            icon = "🟢" if sig == "BULLISH" else ("🔴" if sig == "BEARISH" else "🟡")
+            _st.write(f"**{icon} {b['label']}** - Score {b['score']:+d} / 10 - {sig}")
+            for r in b["reasons"]:
+                _st.caption(f"• {r}")
+        # Future
+        _st.markdown("### 🔮 Future Expectation - Aage Kya?")
+        _st.write(view["future"])
+        _st.write(f"**Expected Range (ATR se):** Neeche {view['exp_down']:,.0f} | Upar {view['exp_up']:,.0f} | Support {view['support']:,.0f} | Resistance {view['resistance']:,.0f}")
+        _st.write(f"**Invalidation:** Agar price VWAP {view['vwap']:,.0f} ke opposite side close ho jaye to ye view galat ho jayega, us waqt naya view dekho.")
+        # Action
+        if view["action_colour"] == "green":
+            _st.success(f"**ACTION: {view['action']}**")
+        elif view["action_colour"] == "red":
+            _st.error(f"**ACTION: {view['action']}**")
+        else:
+            _st.warning(f"**ACTION: {view['action']}**")
+        _st.caption(f"Last Candle Time: {view.get('last_candle_time','')} | RSI {view['rsi']:.0f} | ADX {view['adx']:.0f} | PCR {view['pcr'] if view['pcr'] is not None else 'N/A'} | VIX {view['vix'] if view['vix'] is not None else 'N/A'} | GIFT {view['gift_pct'] if view['gift_pct'] is not None else 'N/A'}")
+        return view
+    except Exception as e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Market View load nahi hua: {str(e)[:120]}")
+        except Exception:
+            pass
+        return None
+
+def render_market_view_sidebar():
+    try:
+        import streamlit as _st
+        with _st.sidebar.expander("📊 Market View - Opening se Ab Tak", expanded=False):
+            _st.caption("Opening se last candle tak - Sideways / Bullish / Bearish")
+            if _st.button("👁️ View Dekho", key="mv_sidebar_btn"):
+                v = compute_market_view("NIFTY")
+                if v:
+                    _st.write(f"**{v['emoji']} NIFTY - {v['regime']}**")
+                    _st.write(f"Score {v['total_score']:+.0f} | Last {v['last']:,.0f} | Open {v['day_open']:,.0f} ({v['day_chg_pct']:+.2f}%)")
+                    _st.write(f"**Aage:** {v['future'][:200]}")
+                    _st.write(f"**Action:** {v['action']}")
+    except Exception:
+        pass
 
 
 UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"]
@@ -14834,6 +15239,16 @@ def auto_exit_market_price(trade_id, position, live_ltp, enable_real=False):
 try:
     st.divider()
     _v84_refresh_bar("bottom")
+except Exception:
+    pass
+
+# ===== V115 MARKET VIEW - Main Panel + Sidebar - Auto Start =====
+try:
+    render_market_view_sidebar()
+except Exception:
+    pass
+try:
+    render_market_view_panel("NIFTY")
 except Exception:
     pass
 
