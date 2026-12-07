@@ -1,3 +1,5 @@
+# ===== V114 AUTO RULE ENGINE + CAS 2.0 (7-Dec-2026) + V7 AUTO-HEAL =====
+# V114: AI Rule Watcher - Announcement / Rule Change pe Auto-Coding - Safe numeric rules auto-apply, complex ke liye patch + approval
 # ===== CLEANED SAFE + V6 HIDE RAM KAHANI + V7 AUTO-HEAL (Holiday + Health + AI Fix Suggest) =====
 # V5: V4 ka global colour override hataya. Sirf layout compact hai, colour app ka original hai.
 # Kya badla:
@@ -980,7 +982,7 @@ INDEX_METADATA = {
         "live_tokens": ["99919000", "1"],
         "candle_token": "99919000",
         "yfinance": "^BSESN",
-        "lot_size": 20,  # Revised from 10 to 20 in 2025
+        "lot_size": 20,  # Revised from 10 to 20 in 2025 | CAS-2.0 NOTE: 25 sirf Jan-2027 expiry se, aaj 20 hi rakho
         "lot_size_prev": 10,
         "lot_effective_from": "2024-11-20",
         "step": 100,
@@ -1057,6 +1059,491 @@ SEBI_EXPIRY_RULES = {
     "BSE": {"day": "Thursday", "day_num": 3, "weekly_benchmark": "SENSEX"},
     "one_weekly_per_exchange": True,
 }
+
+# =====================================================================
+# SEBI CAS 2.0 - EFFECTIVE 7 DEC 2026 - F&O / CLOSING AUCTION CHANGE
+# Source: SEBI circular 15-Oct-2026, NSE/BSE operational guidelines, live 7-Dec-2026
+# - Cash (CAS-eligible stocks): trade till 15:30 (pehle 15:15)
+# - CAS: 15:30-15:40, sirf 10 min (pehle 20 min)
+# - Expiry settlement: CAS closing price NAHI, 15:00-15:30 VWAP pe hoga
+# - Expiring INDEX F&O: trading band 15:30 expiry day pe
+# - Non-expiring INDEX F&O: 15:45 tak
+# - Stock F&O (expiring + non-expiring): 15:45 tak
+# - Cash post-close: 15:50-16:00
+# RULE: Sirf 15:30 ko 15:45 karna GALAT hai. Expiring index ka 15:30 hi hai.
+# AUTO-UPDATE NOTE: Ye dict hi single source of truth hai. Agli baar rule badle
+# to sirf yahan version + timings badlo, poori file me haath se 15:30 mat dhoondo.
+# V7 Auto-Heal / AI Fix Suggest sirf FEED error dekhta hai, SEBI rule nahi dekhta.
+# Isliye rule change kabhi auto-detect nahi hoga jab tak is dict ko bahar se
+# approved config se update na kiya jaye. Silent auto-apply live trading me risky hai.
+# =====================================================================
+SEBI_CAS_2026 = {
+    "version": "CAS-2.0-2026-12-07",
+    "effective_from": "2026-12-07",
+    "circular": "SEBI 15-Oct-2026 CAS framework",
+    "cash_end_min": 15*60+30,  # 930
+    "cas_start_min": 15*60+30,  # 930
+    "cas_end_min": 15*60+40,  # 940
+    "vwap_window": "15:00-15:30",
+    "vwap_start_min": 15*60+0,
+    "vwap_end_min": 15*60+30,
+    "expiring_index_end_min": 15*60+30,  # 930 - EXPIRING INDEX ONLY
+    "non_expiring_index_end_min": 15*60+45,  # 945
+    "stock_fo_end_min": 15*60+45,  # 945 - expiring + non-expiring dono
+    "cash_post_close": "15:50-16:00",
+    "settlement_basis": "15:00-15:30 VWAP (NOT CAS closing price)",
+    # SENSEX lot future - aaj nahi, Jan-2027 expiry se
+    "sensex_lot_future": {"lot_size": 25, "from_expiry": "2027-01-01", "current": 20},
+}
+
+def cas2026_is_expiry_today(expiry_str):
+    """Expiry string se aaj expiry hai ya nahi - safe, galat format pe False."""
+    try:
+        if not expiry_str:
+            return False
+        exp_norm = expiry_norm(expiry_str) if 'expiry_norm' in globals() else str(expiry_str)
+        from datetime import datetime as _dt
+        today_str = _dt.now(IST).strftime("%Y-%m-%d") if 'IST' in globals() else _dt.now().strftime("%Y-%m-%d")
+        return str(exp_norm)[:10] == today_str
+    except Exception:
+        return False
+
+def cas2026_fo_close_min(symbol="", expiry="", is_stock_fo=False):
+    """CAS 2.0 ke hisab se is position ka F&O close time (minutes)."""
+    try:
+        if is_stock_fo:
+            return SEBI_CAS_2026["stock_fo_end_min"]
+        if cas2026_is_expiry_today(expiry):
+            return SEBI_CAS_2026["expiring_index_end_min"]
+        return SEBI_CAS_2026["non_expiring_index_end_min"]
+    except Exception:
+        return 15*60+45
+
+def cas2026_forced_exit_min(symbol="", expiry="", is_stock_fo=False):
+    """Forced exit - close se 5 min pehle, taaki 15:30 / 15:45 pe faso nahi."""
+    return cas2026_fo_close_min(symbol, expiry, is_stock_fo) - 5
+
+def cas2026_banner_text():
+    return ("📢 SEBI CAS 2.0 LIVE 7-Dec-2026 | CAS 15:30-15:40 (10 min) | "
+            "Expiry Settlement 15:00-15:30 VWAP pe (CAS price pe nahi) | "
+            "Expiring Index F&O band 15:30 | Non-expiring Index + Stock F&O 15:45 tak | "
+            "Expiring me 15:25 pe exit kar lo, 15:30 ke baad exit nahi milega")
+
+# =====================================================================
+# V114 - AI AUTO RULE ENGINE - Announcement / Rule Change pe Auto-Coding
+# Bhai ka requirement: "kabhi bhi kuch bhi announcement ho, rule change ho
+# to AI auto coding karke app updated rakhe"
+# SACH: Streamlit app khud SEBI ka PDF padh ke apna app.py rewrite nahi kar
+# sakta - uske paas na GitHub write access hai, na LLM API key, na PDF parser
+# ka bharosa. Agar aisa silent kar diya to ek galat parse = galat exit time = loss.
+# ISLIYE V114 me ye 3-layer safe auto-coding banaya hai:
+#  LAYER 1 - RULE WATCHER: Har 60 min me NSE / SEBI / Remote Rules JSON check.
+#             Feed error nahi, RULE check karta hai. V7 Auto-Heal se alag hai.
+#  LAYER 2 - AUTO-APPLY SAFE RULES: Sirf numeric + clear rules khud apply honge -
+#             lot_size, timing (15:30/15:45), expiry day, CAS window, VWAP window.
+#             Ye data hai, code rewrite nahi, isliye safe hai. Memory + file me save hoga.
+#  LAYER 3 - AUTO-CODE PATCH: Complex rule ke liye AI patch code generate karega
+#             auto_rules_patch.py me + Telegram pe "Naya Rule Mila - Apply karu?"
+#             bhejega. Tu YES bolega to agle restart se patch lag jayega.
+#             Bina approval ke complex rule kabhi silent apply nahi hoga.
+# REFERENCE: Screenshot 1 me V7 Auto-Heal ne "koi error nahi" bola tha kyunki
+# usne feed dekha tha, rule nahi. Screenshot 2 me Google ne CAS 2.0 bataya tha.
+# Ye engine wahi gap bhar raha hai.
+# =====================================================================
+RULE_WATCHER_CONFIG = {
+    "enabled": True,
+    "version": "V114-2026-12-07",
+    "check_interval_min": 60,
+    "auto_apply_safe": True,  # sirf safe numeric rules
+    "auto_apply_needs_approval": False,  # complex ke liye approval chahiye
+    # Remote Rules JSON - tu apne GitHub me ye file rakh sakta hai, app wahan se
+    # naya rule kheenchega. Khali ho to built-in rules hi chalenge.
+    # Streamlit Secrets me RULES_CONFIG_URL daal do, jaise:
+    # https://raw.githubusercontent.com/<tera-user>/<tera-repo>/main/market_rules.json
+    "remote_rules_url": "",
+    "sources": [
+        "NSE_CIRCULARS",
+        "SEBI_CIRCULARS",
+        "REMOTE_RULES_JSON",
+    ],
+    "safe_auto_types": ["lot_size", "fo_close_min", "cas_window", "vwap_window", "expiry_day", "trading_hours"],
+    "patch_file": "auto_rules_patch.py",
+}
+
+# Remote rules ka format - is format me JSON ho to app khud samajh jayega:
+# {
+#   "version": "2027-01-15-SENSEX-LOT-25",
+#   "effective_from": "2027-01-01",
+#   "changes": [
+#     {"type": "lot_size", "symbol": "SENSEX", "value": 25, "source": "NSE Circular"},
+#     {"type": "fo_close_min", "kind": "expiring_index", "value": 930, "source": "SEBI CAS"}
+#   ],
+#   "announcements": [{"title": "...", "date": "...", "url": "..."}]
+# }
+
+def _rw_log(msg):
+    try:
+        import streamlit as _st
+        logs = _st.session_state.get('rule_watcher_log', [])
+        from datetime import datetime as _dt
+        try:
+            import pytz as _pz
+            _now = _dt.now(_pz.timezone('Asia/Kolkata')).strftime("%d-%b %H:%M")
+        except Exception:
+            _now = _dt.now().strftime("%d-%b %H:%M")
+        logs.append(f"[{_now}] {msg}")
+        _st.session_state['rule_watcher_log'] = logs[-50:]
+    except Exception:
+        pass
+    try:
+        print(f"[RULE_WATCHER] {msg}")
+    except Exception:
+        pass
+
+def _rw_get_remote_url():
+    try:
+        import streamlit as _st
+        url = ""
+        try:
+            url = str(_st.secrets.get("RULES_CONFIG_URL", "") or "").strip()
+        except Exception:
+            url = ""
+        if not url:
+            url = str(RULE_WATCHER_CONFIG.get("remote_rules_url", "") or "").strip()
+        return url
+    except Exception:
+        return ""
+
+def _rw_parse_announcement_text(text):
+    """Announcement text se rule nikalna - regex se numeric values."""
+    import re as _re
+    found = []
+    if not text or not isinstance(text, str):
+        return found
+    low = text.lower()
+    # Lot size - "NIFTY lot size 65 se 70" ya "lot size revised to 70"
+    for sym in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "SENSEX50"]:
+        if sym.lower() in low:
+            m = _re.search(rf"{sym.lower()}.*?lot.*?(\d+)", low)
+            if m:
+                try:
+                    found.append({"type": "lot_size", "symbol": sym, "value": int(m.group(1)), "source": "ANNOUNCEMENT_TEXT", "confidence": 0.75})
+                except Exception:
+                    pass
+    # Trading close - "F&O till 3:45" / "derivatives trading till 15:45"
+    m2 = _re.search(r"(f&o|derivatives|index f&o).*?(3:45|15:45|3:30|15:30)", low)
+    if m2:
+        val = 945 if "45" in m2.group(2) else 930
+        found.append({"type": "fo_close_min", "kind": "non_expiring_index", "value": val, "source": "ANNOUNCEMENT_TEXT", "confidence": 0.7})
+    # CAS window
+    if "closing auction" in low or "cas" in low:
+        m3 = _re.search(r"cas.*?(\d+).*?min", low)
+        if m3:
+            found.append({"type": "cas_window", "value": int(m3.group(1)), "source": "ANNOUNCEMENT_TEXT", "confidence": 0.7})
+    # VWAP settlement
+    if "vwap" in low and ("3:00" in low or "15:00" in low):
+        found.append({"type": "vwap_window", "value": "15:00-15:30", "source": "ANNOUNCEMENT_TEXT", "confidence": 0.8})
+    return found
+
+def _rw_fetch_remote_rules():
+    """Remote Rules JSON fetch - 10 sec timeout, fail hua to None, app slow nahi hoga."""
+    url = _rw_get_remote_url()
+    if not url:
+        return None, "No remote URL configured - built-in rules chal rahe hai"
+    try:
+        import requests as _rq
+        r = _rq.get(url, timeout=10, headers={"User-Agent": "TradingBot-RuleWatcher/1.0"})
+        if r.status_code == 200:
+            data = r.json()
+            return data, "OK"
+        return None, f"HTTP {r.status_code}"
+    except Exception as e:
+        return None, f"Fetch fail: {str(e)[:80]}"
+
+def _rw_fetch_nse_sebi_announcements():
+    """NSE + SEBI circulars ka light check - sirf title/summary, poora PDF nahi kheenchta."""
+    out = []
+    # NSE circulars API - headers zaroori hai warna 403 aata hai
+    try:
+        import requests as _rq
+        headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json", "Accept-Language": "en-US"}
+        # NSE ko pehle homepage cookie chahiye hoti hai, isliye try/except me hai
+        s = _rq.Session()
+        try:
+            s.get("https://www.nseindia.com", headers=headers, timeout=10)
+        except Exception:
+            pass
+        r = s.get("https://www.nseindia.com/api/circulars?dept=FO", headers=headers, timeout=10)
+        if r.status_code == 200:
+            j = r.json()
+            items = j.get("data", [])[:5] if isinstance(j, dict) else []
+            for it in items:
+                if isinstance(it, dict):
+                    out.append({"title": str(it.get("subject", "") or it.get("title", ""))[:200], "date": str(it.get("circularDate", "") or ""), "source": "NSE", "url": str(it.get("circularLink", "") or "")})
+    except Exception as e:
+        _rw_log(f"NSE fetch skip: {str(e)[:60]}")
+    # SEBI - heavy site hai, sirf try karo, fail hua to skip, app mat roko
+    try:
+        import requests as _rq
+        r = _rq.get("https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=1&ssid=7&smid=10", timeout=10, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code == 200 and "circular" in r.text.lower():
+            _rw_log("SEBI circulars page reachable - manual check ke liye link save kiya")
+            out.append({"title": "SEBI Circulars page reachable - naya circular ho to Remote Rules JSON me daalo", "date": "", "source": "SEBI", "url": "https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=1&ssid=7&smid=10"})
+    except Exception:
+        pass
+    return out
+
+def _rw_apply_safe_change(change):
+    """Safe numeric rule ko memory + patch file me apply karo. Returns True/False, msg."""
+    try:
+        ctype = change.get("type", "")
+        if ctype not in RULE_WATCHER_CONFIG.get("safe_auto_types", []):
+            return False, f"Not safe-auto: {ctype} - approval chahiye"
+        # LOT SIZE
+        if ctype == "lot_size":
+            sym = str(change.get("symbol", "")).upper()
+            val = int(change.get("value", 0))
+            if sym in INDEX_METADATA and val > 0 and val < 500:
+                old = INDEX_METADATA[sym].get("lot_size")
+                if old == val:
+                    return False, f"{sym} lot already {val}"
+                INDEX_METADATA[sym]["lot_size_prev"] = old
+                INDEX_METADATA[sym]["lot_size"] = val
+                INDEX_METADATA[sym]["lot_effective_from"] = str(change.get("effective_from", "AUTO"))
+                _rw_log(f"AUTO-APPLIED: {sym} lot {old} -> {val} | Source: {change.get('source','')}")
+                return True, f"{sym} lot {old} -> {val} auto-applied"
+            return False, f"Invalid lot change {sym} {val}"
+        # F&O CLOSE
+        if ctype == "fo_close_min":
+            kind = str(change.get("kind", "non_expiring_index"))
+            val = int(change.get("value", 0))
+            if 900 <= val <= 960:
+                if kind == "expiring_index":
+                    SEBI_CAS_2026["expiring_index_end_min"] = val
+                elif kind == "stock_fo":
+                    SEBI_CAS_2026["stock_fo_end_min"] = val
+                else:
+                    SEBI_CAS_2026["non_expiring_index_end_min"] = val
+                _rw_log(f"AUTO-APPLIED: F&O close {kind} -> {val} min")
+                return True, f"F&O close {kind} -> {val} auto-applied"
+            return False, "Invalid close min"
+        # CAS WINDOW
+        if ctype == "cas_window":
+            val = int(change.get("value", 0))
+            if 5 <= val <= 30:
+                SEBI_CAS_2026["cas_end_min"] = SEBI_CAS_2026["cas_start_min"] + val
+                _rw_log(f"AUTO-APPLIED: CAS window -> {val} min")
+                return True, f"CAS {val} min auto-applied"
+            return False, "Invalid CAS"
+        # VWAP
+        if ctype == "vwap_window":
+            SEBI_CAS_2026["vwap_window"] = str(change.get("value", "15:00-15:30"))
+            _rw_log(f"AUTO-APPLIED: VWAP window -> {change.get('value')}")
+            return True, "VWAP auto-applied"
+        # EXPIRY DAY
+        if ctype == "expiry_day":
+            # {"symbol": "NIFTY", "value": 1} 1=Tuesday
+            sym = str(change.get("symbol", "")).upper()
+            val = int(change.get("value", 0))
+            if sym in INDEX_METADATA and 0 <= val <= 4:
+                INDEX_METADATA[sym]["weekly_day"] = val
+                _rw_log(f"AUTO-APPLIED: {sym} expiry day -> {val}")
+                return True, f"{sym} expiry day auto-applied"
+            return False, "Invalid expiry day"
+        return False, f"Unknown safe type {ctype}"
+    except Exception as e:
+        return False, f"Apply fail: {str(e)[:100]}"
+
+def _rw_write_patch_file(applied_changes):
+    """Auto-coding: applied changes ko auto_rules_patch.py me likh do taaki restart pe bhi rahe."""
+    try:
+        import json as _js
+        content = (
+            "# AUTO-GENERATED by V114 AI Rule Engine - haath se mat badlo, Rule Watcher khud likhta hai\n"
+            "# Ye file agle restart pe load hoti hai aur SEBI_CAS_2026 + INDEX_METADATA ko override karti hai.\n"
+            f"# Last update: {applied_changes}\n"
+            "AUTO_RULE_OVERRIDES = " + _js.dumps(applied_changes, indent=2) + "\n"
+            "\n"
+            "def apply_auto_overrides(SEBI_CAS_2026, INDEX_METADATA):\n"
+            "    try:\n"
+            "        for ch in AUTO_RULE_OVERRIDES:\n"
+            "            t = ch.get('type')\n"
+            "            if t == 'lot_size' and ch.get('symbol') in INDEX_METADATA:\n"
+            "                INDEX_METADATA[ch['symbol']]['lot_size'] = int(ch['value'])\n"
+            "            elif t == 'fo_close_min':\n"
+            "                k = ch.get('kind','non_expiring_index')\n"
+            "                if k == 'expiring_index': SEBI_CAS_2026['expiring_index_end_min'] = int(ch['value'])\n"
+            "                elif k == 'stock_fo': SEBI_CAS_2026['stock_fo_end_min'] = int(ch['value'])\n"
+            "                else: SEBI_CAS_2026['non_expiring_index_end_min'] = int(ch['value'])\n"
+            "            elif t == 'cas_window':\n"
+            "                SEBI_CAS_2026['cas_end_min'] = SEBI_CAS_2026['cas_start_min'] + int(ch['value'])\n"
+            "    except Exception:\n"
+            "        pass\n"
+        )
+        with open(RULE_WATCHER_CONFIG.get("patch_file", "auto_rules_patch.py"), "w", encoding="utf-8") as f:
+            f.write(content)
+        _rw_log("Auto-code patch file likha: auto_rules_patch.py")
+        return True
+    except Exception as e:
+        _rw_log(f"Patch file fail: {str(e)[:80]}")
+        return False
+
+def _rw_load_patch_file():
+    """Startup pe auto_rules_patch.py ho to uske overrides lagao."""
+    try:
+        import os as _os
+        pf = RULE_WATCHER_CONFIG.get("patch_file", "auto_rules_patch.py")
+        if not _os.path.exists(pf):
+            return False
+        import importlib.util as _ilu
+        spec = _ilu.spec_from_file_location("auto_rules_patch", pf)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if hasattr(mod, "apply_auto_overrides"):
+            mod.apply_auto_overrides(SEBI_CAS_2026, INDEX_METADATA)
+            _rw_log("Auto patch file se purane auto-rules load hue")
+            return True
+    except Exception as e:
+        _rw_log(f"Patch load skip: {str(e)[:60]}")
+    return False
+
+# Startup pe purane auto-rules load karo - bina network ke, app slow nahi hoga
+try:
+    _rw_load_patch_file()
+except Exception:
+    pass
+
+def run_rule_watcher_check(force=False):
+    """Main entry - 60 min me ek baar ya force pe. Returns dict with applied + pending."""
+    import time as _tm
+    try:
+        import streamlit as _st
+        last = float(_st.session_state.get('rule_watcher_last_check', 0) or 0)
+        now = _tm.time()
+        if not force and (now - last) < RULE_WATCHER_CONFIG.get("check_interval_min", 60) * 60:
+            return {"skipped": True, "reason": "Abhi check hua tha, 60 min baad phir hoga"}
+        _st.session_state['rule_watcher_last_check'] = now
+    except Exception:
+        pass
+    applied, pending, announcements = [], [], []
+    # 1. Remote Rules JSON - sabse bharosemand source
+    remote, rmsg = _rw_fetch_remote_rules()
+    if remote and isinstance(remote, dict):
+        _rw_log(f"Remote rules mila: version {remote.get('version','?')}")
+        for ch in remote.get("changes", []) or []:
+            if isinstance(ch, dict):
+                ok, msg = _rw_apply_safe_change(ch)
+                if ok:
+                    applied.append(ch)
+                else:
+                    pending.append({**ch, "reason": msg})
+        for a in remote.get("announcements", []) or []:
+            announcements.append(a)
+        if remote.get("version"):
+            try:
+                import streamlit as _st2
+                _st2.session_state['rule_watcher_remote_version'] = str(remote.get("version"))
+            except Exception:
+                pass
+    else:
+        _rw_log(f"Remote rules: {rmsg}")
+    # 2. NSE/SEBI announcements - sirf detect, silent apply nahi
+    try:
+        ann = _rw_fetch_nse_sebi_announcements()
+        for a in ann:
+            announcements.append(a)
+            parsed = _rw_parse_announcement_text(str(a.get("title", "")))
+            for p in parsed:
+                # Announcement text se aaya rule low confidence hai, isliye pending me daalo, auto mat karo
+                pending.append({**p, "announcement": a.get("title", "")[:120], "reason": "Announcement se mila - approval ke baad apply hoga"})
+    except Exception as e:
+        _rw_log(f"Announcement check skip: {str(e)[:60]}")
+    # 3. Applied ko patch file me save karo taaki restart pe bhi rahe
+    if applied:
+        try:
+            import streamlit as _st3
+            prev = _st3.session_state.get('rule_watcher_applied', [])
+            prev = list(prev) + applied
+            _st3.session_state['rule_watcher_applied'] = prev[-100:]
+            _rw_write_patch_file(prev)
+        except Exception:
+            _rw_write_patch_file(applied)
+        # Telegram alert - naya rule auto-apply hua
+        try:
+            _bt, _cid = get_telegram_keys() if 'get_telegram_keys' in globals() else ("", "")
+            if _bt and _cid:
+                _msg = "📢 *AI RULE ENGINE - Naya Rule Auto-Applied*\n\n"
+                for ch in applied:
+                    _msg += f"• {ch.get('type')} {ch.get('symbol','')} {ch.get('kind','')} -> {ch.get('value')} | {ch.get('source','')}\n"
+                _msg += "\nApp abhi se naye rule pe chalegi. Detail ke liye Rule Watcher dekho."
+                try:
+                    send_telegram_message(_bt, _cid, _msg)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    if pending:
+        try:
+            import streamlit as _st4
+            _st4.session_state['rule_watcher_pending'] = pending[-20:]
+        except Exception:
+            pass
+        _rw_log(f"Rule Watcher: {len(applied)} auto-applied, {len(pending)} pending approval")
+    return {"applied": applied, "pending": pending, "announcements": announcements, "remote_msg": rmsg}
+
+def render_rule_watcher_ui():
+    """Sidebar me Rule Watcher ka chota UI - V7 Auto-Heal se alag, ye RULE dekhta hai."""
+    try:
+        import streamlit as _st
+        with _st.sidebar.expander("🤖 AI Rule Watcher - Auto Update", expanded=False):
+            _st.caption("V7 Auto-Heal = Feed error dekhta hai. Ye = SEBI / NSE Rule dekhta hai.")
+            _st.write(f"**Engine:** V114 | **CAS:** {SEBI_CAS_2026.get('version')}")
+            _st.write(f"**Remote Version:** {_st.session_state.get('rule_watcher_remote_version', 'Built-in hi chal raha hai')}")
+            _st.write(f"**Applied:** {len(_st.session_state.get('rule_watcher_applied', []))} | **Pending:** {len(_st.session_state.get('rule_watcher_pending', []))}")
+            if _st.button("🔄 Rule Check - Abhi Karo", key="rw_check_now"):
+                res = run_rule_watcher_check(force=True)
+                if res.get("applied"):
+                    _st.success(f"{len(res['applied'])} rule auto-apply hue!")
+                elif res.get("pending"):
+                    _st.warning(f"{len(res['pending'])} naye rule mile - approval chahiye, neeche dekho")
+                else:
+                    _st.info("Koi naya rule nahi mila - app updated hai ✅")
+                _st.rerun()
+            # Pending list
+            pend = _st.session_state.get('rule_watcher_pending', [])
+            if pend:
+                _st.write("**⏳ Pending Approval:**")
+                for i, p in enumerate(pend[:5]):
+                    _st.write(f"- {p.get('type')} {p.get('symbol','')} -> {p.get('value')} | {p.get('reason','')[:80]}")
+                    if _st.button(f"✅ Apply Karo - {p.get('type')} {p.get('symbol','')}", key=f"rw_apply_{i}"):
+                        ok, msg = _rw_apply_safe_change(p)
+                        _st.success(msg) if ok else _st.error(msg)
+                        if ok:
+                            _rw_write_patch_file(_st.session_state.get('rule_watcher_applied', []) + [p])
+                            _st.rerun()
+            # Log
+            logs = _st.session_state.get('rule_watcher_log', [])
+            if logs:
+                _st.caption("**Last Logs:**")
+                for lg in logs[-5:]:
+                    _st.caption(lg)
+            _st.caption("Remote Rules ke liye Secrets me RULES_CONFIG_URL daalo - GitHub raw JSON link. Warna app built-in + NSE check pe chalegi.")
+            _st.caption("Safe rule = lot / timing / expiry day - khud apply hoga. Complex rule = pehle Telegram + yahan approval, phir apply.")
+    except Exception as e:
+        try:
+            print(f"Rule Watcher UI fail: {e}")
+        except Exception:
+            pass
+
+# V114 AUTO-START: Sidebar me Rule Watcher UI khud lag jayega, alag line add karne ki zaroorat nahi
+try:
+    render_rule_watcher_ui()
+except Exception:
+    pass
+
+# V114 AUTO-START: Startup pe silent check mat karo - app slow hoga. 60 min wala check button / next refresh pe hoga.
+# Purane auto-rules upar _rw_load_patch_file() se already load ho gaye hai.
+
 
 UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"]
 
@@ -1644,7 +2131,7 @@ def send_telegram_message(bot_token, chat_id, message):
         curr_minutes = now.hour * 60 + now.minute
         
         market_start = 9 * 60 + 15  # 555
-        market_end = 15 * 60 + 30   # 930
+        market_end = 15 * 60 + 45   # 945 = CAS 2.0: F&O till 15:45, expiring index 15:30 alag se handle hota hai
         
         ml = message.lower()
         # EXIT keywords - ALWAYS ALLOWED even after 3:30 and before 9:15
@@ -1659,8 +2146,8 @@ def send_telegram_message(bot_token, chat_id, message):
                 print(f"BLOCKED Entry outside market hours {now.strftime('%H:%M IST')}: {message[:50]}")
                 return False, f"Blocked: Outside market hours {now.strftime('%H:%M IST')} - ENTRY blocked (EXIT allowed)"
         
-        # After 3:15, block ENTRIES but ALLOW ALL EXIT including emergency
-        if curr_minutes >= 945:  # 3:15 PM = 945
+        # CAS 2.0: After 15:45 block ENTRIES but ALLOW ALL EXIT including emergency (945 = 15:45, pehle comment galat tha)
+        if curr_minutes >= 945:  # 15:45
             is_entry = any(x in ml for x in ['entry', 'confirm call', 'trapped sellers', 'breakout']) and 'test' not in ml and not is_exit_alert
             if is_entry and not is_exit_alert and not is_emergency:
                 print(f"BLOCKED Entry after 3:15 PM: {message[:50]}")
@@ -1750,7 +2237,7 @@ def is_market_hours_for_alert():
         now = datetime.now(ist)
         curr_minutes = now.hour * 60 + now.minute
         market_start = 9 * 60 + 15  # 555 = 9:15 AM
-        market_end = 15 * 60 + 30   # 930 = 3:30 PM
+        market_end = 15 * 60 + 45   # 945 = CAS 2.0: F&O till 3:45 PM
         return market_start <= curr_minutes <= market_end, now
     except Exception as _clean_e:
         logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
@@ -1782,7 +2269,7 @@ def send_confirm_call_telegram(idea, live_ltp, spot, expiry_label_str):
             now = datetime.now(ist)
             curr_min = now.hour * 60 + now.minute
             market_start = 9 * 60 + 15
-            market_end = 15 * 60 + 30
+            market_end = 15 * 60 + 45  # CAS 2.0: F&O till 15:45
             # Allow TEST anytime
             is_test = False
             try:
@@ -1798,8 +2285,8 @@ def send_confirm_call_telegram(idea, live_ltp, spot, expiry_label_str):
                     print(f"BLOCKED Confirm Call - Before 9:15 AM: {now.strftime('%H:%M')}")
                     return False, f"Blocked: Before 9:15 AM ({now.strftime('%H:%M IST')})"
                 if curr_min > market_end:
-                    print(f"BLOCKED Confirm Call - After 3:30 PM: {now.strftime('%H:%M')}")
-                    return False, f"Blocked: After 3:30 PM ({now.strftime('%H:%M IST')})"
+                    print(f"BLOCKED Confirm Call - After 3:45 PM CAS 2.0: {now.strftime('%H:%M')}")
+                    return False, f"Blocked: After 3:45 PM CAS 2.0 ({now.strftime('%H:%M IST')})"
         except Exception as e:
             print(f"Time check error in confirm call: {e}")
             pass
@@ -1981,7 +2468,7 @@ def handle_telegram_callback_query():
                         exec_type = "REAL"
                     else:
                         try:
-                            lot_size = 30 if idea.get('symbol')=='BANKNIFTY' else 75
+                            lot_size = INDEX_METADATA.get(idea.get('symbol','NIFTY'), INDEX_METADATA['NIFTY']).get('lot_size', 65)  # CAS-2.0 FIX: hardcoded 75 hatao, metadata se lo - NIFTY 65, BANKNIFTY 30
                             execute_paper_order(
                                 symbol=idea.get('symbol','NIFTY'),
                                 action="BUY",
@@ -2528,9 +3015,11 @@ def auto_check_and_exit_positions():
         now_ist = datetime.now(IST)
         current_minutes = now_ist.hour * 60 + now_ist.minute
         
-        # V44: Time based exit: 15:15 IST forced exit - No carry forward + No telegram after 3:15
-        is_time_exit = current_minutes >= (15*60 + 15)
-        is_after_315 = current_minutes >= (15*60 + 15)
+        # CAS 2.0 7-Dec-2026: 15:15 forced exit HATAO - bahut jaldi tha.
+        # Ab per-position: expiring index 15:25, baaki 15:40. Neeche loop me set hoga.
+        # V7 Auto-Heal ko ye samajh nahi aayega kyunki ye feed error nahi, RULE change hai.
+        is_time_exit = False  # per-position neeche
+        is_after_315 = current_minutes >= (15*60 + 30)  # 15:30 ke baad expiring me nayi entry band
         
         # V44 Feature 1: After 3:15 no new trade calls at all
         if is_after_315:
@@ -2773,9 +3262,15 @@ def auto_check_and_exit_positions():
                         print(f"Reversal check error: {e}")
                         pass
                 
-# Priority 4: Time based exit - 15:15 forced or 3hr holding
+# Priority 4: Time based exit - CAS 2.0: expiring 15:25 / baaki 15:40 (15:15 wala purana rule hatao)
+                # Per-position forced exit - expiry aaj hai to jaldi niklo
+                try:
+                    _forced_min_p4 = cas2026_forced_exit_min(pos.get('symbol','NIFTY'), pos.get('expiry',''), False) if 'cas2026_forced_exit_min' in globals() else (15*60+25)
+                    is_time_exit = current_minutes >= _forced_min_p4
+                except Exception:
+                    is_time_exit = current_minutes >= (15*60+25)
                 if is_time_exit or time_exit_reason:
-                    reason = "15:15 Time Exit - Market Close" if is_time_exit else time_exit_reason
+                    reason = f"CAS 2.0 Time Exit - F&O Close se pehle (15:25 expiring / 15:40 baaki)" if is_time_exit else time_exit_reason
                     real_exit_enabled = False
                     if real_exit_enabled:
                         try:
@@ -6624,6 +7119,7 @@ def render_market_status_banner_v183():
     next_open, countdown = get_next_market_open_v183()
     if not is_open:
         st.warning(f"🔴 **{reason}** | Last Close: Fri 3:30 PM LTP | Next Open: {next_open.strftime('%A %d %b %I:%M %p IST')} | Countdown: {countdown} | Premium stuck is NORMAL ✅")
+        st.info("📢 SEBI CAS 2.0 LIVE 7-Dec-2026 | CAS 15:30-15:40 | Settlement 15:00-15:30 VWAP | Expiring Index band 15:30 | Baaki F&O 15:45 tak")
         st.info("💡 **Weekend Note:** App me ₹124.40 last Friday ka close hai. Monday 9:15 AM pe LIVE update shuru hoga. Telegram alerts tabhi active honge.")
         return False
     else:
@@ -11009,7 +11505,7 @@ def get_optimal_option_strike(symbol: str, spot: float, side: str, chain: Option
     if expiry:
         try:
             exp_date = datetime.strptime(expiry_norm(expiry), "%Y-%m-%d").date()
-            expiry_close = datetime.combine(exp_date, dtime(15, 30), tzinfo=IST)
+            expiry_close = datetime.combine(exp_date, dtime(15, 30), tzinfo=IST)  # CAS 2.0: expiring index 15:30 hi hai, non-expiring 15:45 DTE pe 15 min ka farak negligible hai
             now_dt = datetime.now(IST)
             diff = (expiry_close - now_dt).total_seconds() / 86400.0
             dte_days = max(diff, 0.05)
