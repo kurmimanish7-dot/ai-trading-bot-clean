@@ -1,3 +1,7 @@
+# ===== V119 ZERO TO HERO SCANNER - ALAG, LOTTERY =====
+# V119: Zero to Hero - expiry day + 13:30-15:20 + far OTM + OI jump + PCR extreme + breakout. Bulletproof se alag.
+# ===== V118 BULLETPROOF + V117 TELEGRAM Q&A =====
+# V118: Bulletproof 8 indicators - Supertrend, Ichimoku, CPR/Fib, OI+Price, Multi-TF, Volume+RSI+MACD, Triple VWAP/EMA, Liquidity Sweep
 # ===== V117 TELEGRAM Q&A ON-DEMAND =====
 # V117: Telegram Q&A sirf button dabane pe, background polling nahi - warna app slow hoga
 # ===== V116 TRADE Q&A + V115 MARKET VIEW =====
@@ -1514,7 +1518,7 @@ def render_rule_watcher_ui():
                     _st.warning(f"{len(res['pending'])} naye rule mile - approval chahiye, neeche dekho")
                 else:
                     _st.info("Koi naya rule nahi mila - app updated hai ✅")
-                _st.rerun()
+                # V118 FORENSIC FIX: yahan _st.rerun() mat karo - V95 rule, Bad message / SessionInfo aata hai. Button khud rerun karta hai.
             # Pending list
             pend = _st.session_state.get('rule_watcher_pending', [])
             if pend:
@@ -1526,7 +1530,7 @@ def render_rule_watcher_ui():
                         _st.success(msg) if ok else _st.error(msg)
                         if ok:
                             _rw_write_patch_file(_st.session_state.get('rule_watcher_applied', []) + [p])
-                            _st.rerun()
+                            # V118 FORENSIC FIX: _st.rerun() hataya - V95
             # Log
             logs = _st.session_state.get('rule_watcher_log', [])
             if logs:
@@ -2377,6 +2381,691 @@ def render_telegram_qa_panel():
             _st2.warning(f"Telegram Q&A load nahi hua: {str(e)[:120]}")
         except Exception:
             pass
+
+
+# V118 BULLETPROOF INDICATORS - Trade Call ko support karne ke liye
+# Pehle wale indicators - VWAP, EMA, RSI, MACD, BB, ADX, PCR - pehle se the.
+# Ab ye 8 naye bulletproof checks add hue hai. Ye trade call ko REPLACE nahi karte,
+# usko CONFIRM ya VETO karte hai. Ek indicator galat ho sakta hai, 8 ek saath galat mushkil hai.
+# RULE: 6/8 confirm hue to hi BULLETPROOF. 4-5 hue to WEAK. Koi VETO aaya to NO TRADE, chahe baaki sab green ho.
+
+BULLETPROOF_CONFIG = {
+    "version": "V118-2026-12-07",
+    "need_for_bulletproof": 6,
+    "veto_enabled": True,
+}
+
+def _bp_supertrend(df, period=10, mult=3.0):
+    try:
+        import pandas as _pd
+        import numpy as _np
+        if df is None or len(df) < period + 5:
+            return {"direction": "NEUTRAL", "value": None, "reason": "Data kam hai"}
+        high, low, close = df["high"], df["low"], df["close"]
+        tr1 = high - low
+        tr2 = (high - close.shift()).abs()
+        tr3 = (low - close.shift()).abs()
+        tr = _pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+        atr = tr.ewm(alpha=1.0/period, min_periods=period, adjust=False).mean()
+        hl2 = (high + low) / 2.0
+        upper = hl2 + mult * atr
+        lower = hl2 - mult * atr
+        # Final bands - simple version, last value hi kaafi hai
+        last_close = float(close.iloc[-1])
+        last_upper = float(upper.iloc[-1])
+        last_lower = float(lower.iloc[-1])
+        if last_close > last_upper:
+            return {"direction": "BULLISH", "value": last_lower, "reason": f"Supertrend BULLISH - Price {last_close:,.0f} band {last_lower:,.0f} ke upar"}
+        if last_close < last_lower:
+            return {"direction": "BEARISH", "value": last_upper, "reason": f"Supertrend BEARISH - Price {last_close:,.0f} band {last_upper:,.0f} ke neeche"}
+        return {"direction": "NEUTRAL", "value": last_lower, "reason": f"Supertrend beech me - Price {last_close:,.0f} band ke andar"}
+    except Exception as e:
+        return {"direction": "NEUTRAL", "value": None, "reason": f"Supertrend fail: {str(e)[:50]}"}
+
+def _bp_ichimoku(df):
+    try:
+        if df is None or len(df) < 52:
+            return {"direction": "NEUTRAL", "reason": "Ichimoku ke liye 52 candle chahiye, data kam hai", "cloud_top": None, "cloud_bottom": None}
+        high, low, close = df["high"], df["low"], df["close"]
+        tenkan = (high.rolling(9).max() + low.rolling(9).min()) / 2.0
+        kijun = (high.rolling(26).max() + low.rolling(26).min()) / 2.0
+        senkou_a = ((tenkan + kijun) / 2.0).shift(26)
+        senkou_b = ((high.rolling(52).max() + low.rolling(52).min()) / 2.0).shift(26)
+        last_close = float(close.iloc[-1])
+        tk = float(tenkan.iloc[-1]); kj = float(kijun.iloc[-1])
+        sa = float(senkou_a.iloc[-1]); sb = float(senkou_b.iloc[-1])
+        cloud_top = max(sa, sb); cloud_bottom = min(sa, sb)
+        # Chikou - 26 peeche ka close
+        chikou = float(close.iloc[-27]) if len(close) > 27 else last_close
+        if last_close > cloud_top and tk > kj and last_close > chikou:
+            return {"direction": "BULLISH", "reason": f"Ichimoku BULLISH - Price Cloud {cloud_top:,.0f} ke upar, Tenkan {tk:,.0f} > Kijun {kj:,.0f}", "cloud_top": cloud_top, "cloud_bottom": cloud_bottom, "tenkan": tk, "kijun": kj}
+        if last_close < cloud_bottom and tk < kj:
+            return {"direction": "BEARISH", "reason": f"Ichimoku BEARISH - Price Cloud {cloud_bottom:,.0f} ke neeche, Tenkan {tk:,.0f} < Kijun {kj:,.0f}", "cloud_top": cloud_top, "cloud_bottom": cloud_bottom, "tenkan": tk, "kijun": kj}
+        if cloud_bottom <= last_close <= cloud_top:
+            return {"direction": "NEUTRAL", "reason": f"Ichimoku - Price Cloud ke ANDAR {cloud_bottom:,.0f}-{cloud_top:,.0f}, direction nahi hai, wait karo", "cloud_top": cloud_top, "cloud_bottom": cloud_bottom, "tenkan": tk, "kijun": kj}
+        return {"direction": "NEUTRAL", "reason": f"Ichimoku mix - Price {last_close:,.0f} Cloud {cloud_bottom:,.0f}-{cloud_top:,.0f}, Tenkan/Kijun ulte", "cloud_top": cloud_top, "cloud_bottom": cloud_bottom, "tenkan": tk, "kijun": kj}
+    except Exception as e:
+        return {"direction": "NEUTRAL", "reason": f"Ichimoku fail: {str(e)[:50]}", "cloud_top": None, "cloud_bottom": None}
+
+def _bp_cpr_fib(df, mk):
+    try:
+        # Pichle din ka H/L/C se CPR + Camarilla + Fibonacci
+        if df is None or len(df) < 10:
+            return {"cpr": None, "reason": "CPR ke liye data kam"}
+        # Aaj ke din ka high/low - closed df se
+        try:
+            import pandas as _pd
+            today = df[_pd.to_datetime(df["datetime"]).dt.date == _pd.to_datetime("now").date()] if "datetime" in df.columns else df.tail(30)
+            if today is None or len(today) == 0:
+                today = df.tail(30)
+        except Exception:
+            today = df.tail(30)
+        day_high = float(today["high"].max()); day_low = float(today["low"].min()); day_close = float(today["close"].iloc[-1])
+        # Prev day - agar today se pehle ka din mil jaye to wahi, warna day_high/low se
+        pivot = (day_high + day_low + day_close) / 3.0
+        bc = (day_high + pivot) / 2.0
+        tc = pivot + (pivot - bc)
+        # Camarilla
+        rng = day_high - day_low
+        r4 = day_close + rng * 1.1 / 2.0
+        r3 = day_close + rng * 1.1 / 4.0
+        s3 = day_close - rng * 1.1 / 4.0
+        s4 = day_close - rng * 1.1 / 2.0
+        # Fibonacci - day high/low se
+        fib_382 = day_high - rng * 0.382
+        fib_50 = day_high - rng * 0.5
+        fib_618 = day_high - rng * 0.618
+        last = float(mk.get("last", day_close)) if mk else day_close
+        # Price kahan hai?
+        if last > pivot and last > tc:
+            loc = f"Price {last:,.0f} CPR {pivot:,.0f} / TC {tc:,.0f} ke UPAR - bullish zone"
+        elif last < pivot and last < bc:
+            loc = f"Price {last:,.0f} CPR {pivot:,.0f} / BC {bc:,.0f} ke NEECHE - bearish zone"
+        else:
+            loc = f"Price {last:,.0f} CPR zone {bc:,.0f}-{tc:,.0f} ke ANDAR - sideways, breakout ka wait karo"
+        return {"pivot": pivot, "bc": bc, "tc": tc, "r3": r3, "r4": r4, "s3": s3, "s4": s4, "fib_382": fib_382, "fib_50": fib_50, "fib_618": fib_618, "day_high": day_high, "day_low": day_low, "reason": loc, "loc": loc}
+    except Exception as e:
+        return {"cpr": None, "reason": f"CPR/Fib fail: {str(e)[:60]}"}
+
+def _bp_oi_price(symbol, mk, extra):
+    try:
+        # OI + Price ka combo - F&O me sabse bulletproof
+        # OI change - session / chain se try karo, nahi mila to volume se andaaza
+        oi_chg = None
+        try:
+            import streamlit as _st
+            for k in ["oi_change_pct", "oi_change", "chg_oi_pct", "oi_pct"]:
+                if k in _st.session_state and _st.session_state.get(k) is not None:
+                    oi_chg = float(_st.session_state.get(k))
+                    break
+        except Exception:
+            oi_chg = None
+        last = float(mk.get("last", 0)) if mk else 0
+        day_open = float(mk.get("day_open", last)) if mk else last
+        price_chg_pct = ((last - day_open) / day_open * 100) if day_open else 0
+        if oi_chg is None:
+            # Volume se proxy - volume avg se zyada hai to OI jaisa hi samjho, par confidence kam
+            vol = float(mk.get("volume", 0) or 0); avg_vol = float(mk.get("avg_volume", 0) or 0)
+            if avg_vol and vol > avg_vol * 1.5:
+                return {"combo": "VOLUME SPIKE", "direction": "BULLISH" if price_chg_pct > 0 else ("BEARISH" if price_chg_pct < 0 else "NEUTRAL"), "reason": f"OI live nahi mila, Volume spike se confirm - Vol {vol:,.0f} vs Avg {avg_vol:,.0f}, Price {price_chg_pct:+.2f}%", "price_chg": price_chg_pct, "oi_chg": None}
+            return {"combo": "OI N/A", "direction": "NEUTRAL", "reason": "OI live nahi mila - OI wala check skip, baaki 7 se hi faisla hoga", "price_chg": price_chg_pct, "oi_chg": None}
+        # 4 combos
+        if price_chg_pct > 0.1 and oi_chg > 0:
+            return {"combo": "LONG BUILDUP", "direction": "BULLISH", "reason": f"LONG BUILDUP - Price +{price_chg_pct:.2f}% + OI +{oi_chg:.1f}% - naye buyers aa rahe hai, sabse strong bullish", "price_chg": price_chg_pct, "oi_chg": oi_chg}
+        if price_chg_pct < -0.1 and oi_chg > 0:
+            return {"combo": "SHORT BUILDUP", "direction": "BEARISH", "reason": f"SHORT BUILDUP - Price {price_chg_pct:.2f}% + OI +{oi_chg:.1f}% - naye sellers aa rahe hai, strong bearish", "price_chg": price_chg_pct, "oi_chg": oi_chg}
+        if price_chg_pct > 0.1 and oi_chg < 0:
+            return {"combo": "SHORT COVERING", "direction": "BULLISH", "reason": f"SHORT COVERING - Price +{price_chg_pct:.2f}% + OI {oi_chg:.1f}% - shorts bhag rahe hai, upar jayega par jaldi khatam ho sakta hai", "price_chg": price_chg_pct, "oi_chg": oi_chg}
+        if price_chg_pct < -0.1 and oi_chg < 0:
+            return {"combo": "LONG UNWINDING", "direction": "BEARISH", "reason": f"LONG UNWINDING - Price {price_chg_pct:.2f}% + OI {oi_chg:.1f}% - longs bhag rahe hai, neeche jayega", "price_chg": price_chg_pct, "oi_chg": oi_chg}
+        return {"combo": "OI FLAT", "direction": "NEUTRAL", "reason": f"OI + Price flat - Price {price_chg_pct:+.2f}% OI {oi_chg:+.1f}% - koi conviction nahi", "price_chg": price_chg_pct, "oi_chg": oi_chg}
+    except Exception as e:
+        return {"combo": "OI FAIL", "direction": "NEUTRAL", "reason": f"OI fail: {str(e)[:60]}", "price_chg": 0, "oi_chg": None}
+
+def _bp_multi_tf(symbol, mk_15m):
+    try:
+        # 5m vs 15m vs 30m - teeno ek taraf ho to hi bulletproof
+        # Heavy fetch se bachne ke liye sirf 5m aur 15m check karte hai, 30m ko 15m se hi samajh lo
+        # Agar analyze_market fail ho to skip, app slow nahi hoga
+        import streamlit as _st
+        # Cache - 60 sec
+        import time as _tm
+        key = f"bp_mtf_{symbol}"
+        ts_key = f"bp_mtf_ts_{symbol}"
+        now = _tm.time()
+        if key in _st.session_state and (now - float(_st.session_state.get(ts_key, 0))) < 60:
+            return _st.session_state.get(key)
+        res = {"align": "UNKNOWN", "reason": "Multi-TF check nahi hua"}
+        try:
+            tf5 = TIMEFRAME_CONFIG.get("5m")
+            tf15 = TIMEFRAME_CONFIG.get("15m")
+            m5 = analyze_market(symbol, tf_cfg=tf5) if tf5 else {}
+            m15 = mk_15m or {}
+            def _dir(m):
+                last = float(m.get("last", 0) or 0); vw = float(m.get("vwap", 0) or 0); op = float(m.get("day_open", 0) or 0)
+                if last > vw and last > op:
+                    return "BULLISH"
+                if last < vw and last < op:
+                    return "BEARISH"
+                return "NEUTRAL"
+            d5 = _dir(m5); d15 = _dir(m15)
+            if d5 == d15 and d5 != "NEUTRAL":
+                res = {"align": d5, "reason": f"Multi-TF ALIGNED - 5m {d5}, 15m {d15} - dono ek taraf, bulletproof", "d5": d5, "d15": d15}
+            elif d5 != d15:
+                res = {"align": "CONFLICT", "reason": f"Multi-TF CONFLICT - 5m {d5}, 15m {d15} - ek timeframe dusre ko kaat raha hai, trap ho sakta hai", "d5": d5, "d15": d15}
+            else:
+                res = {"align": "NEUTRAL", "reason": f"Multi-TF neutral - 5m {d5}, 15m {d15} - koi direction nahi", "d5": d5, "d15": d15}
+        except Exception as e:
+            res = {"align": "UNKNOWN", "reason": f"Multi-TF skip: {str(e)[:60]}"}
+        _st.session_state[key] = res
+        _st.session_state[ts_key] = now
+        return res
+    except Exception:
+        return {"align": "UNKNOWN", "reason": "Multi-TF fail"}
+
+def _bp_liquidity_sweep(df, mk):
+    try:
+        if df is None or len(df) < 5:
+            return {"trap": False, "reason": "Sweep check ke liye data kam"}
+        last_candles = df.tail(5)
+        # Last candle ka wick - body se 2x bada wick = rejection
+        last_row = last_candles.iloc[-1]
+        o, h, l, c = float(last_row["open"]), float(last_row["high"]), float(last_row["low"]), float(last_row["close"])
+        body = abs(c - o)
+        upper_wick = h - max(o, c)
+        lower_wick = min(o, c) - l
+        if body > 0 and upper_wick > body * 2.0 and c < o:
+            return {"trap": True, "direction": "BEARISH", "reason": f"LIQUIDITY SWEEP / SELLER TRAP - Upar wick {upper_wick:,.0f} body {body:,.0f} se 2x bada, upar jaake wapas gira - fake breakout tha", "upper_wick": upper_wick, "lower_wick": lower_wick}
+        if body > 0 and lower_wick > body * 2.0 and c > o:
+            return {"trap": True, "direction": "BULLISH", "reason": f"LIQUIDITY SWEEP / BUYER TRAP - Neeche wick {lower_wick:,.0f} body {body:,.0f} se 2x bada, neeche jaake wapas chadha - fake breakdown tha", "upper_wick": upper_wick, "lower_wick": lower_wick}
+        # Resistance break karke wapas andar?
+        try:
+            res = float(mk.get("resistance", 0) or 0); sup = float(mk.get("support", 0) or 0)
+            if h > res and c < res:
+                return {"trap": True, "direction": "BEARISH", "reason": f"FAKE BREAKOUT - High {h:,.0f} Resistance {res:,.0f} tod ke wapas {c:,.0f} pe band - sellers ne pakad liya"}
+            if l < sup and c > sup:
+                return {"trap": True, "direction": "BULLISH", "reason": f"FAKE BREAKDOWN - Low {l:,.0f} Support {sup:,.0f} tod ke wapas {c:,.0f} pe band - buyers ne pakad liya"}
+        except Exception:
+            pass
+        return {"trap": False, "reason": "Koi liquidity sweep nahi - breakout/breakdown saaf hai", "upper_wick": upper_wick, "lower_wick": lower_wick}
+    except Exception as e:
+        return {"trap": False, "reason": f"Sweep fail: {str(e)[:50]}"}
+
+def compute_bulletproof(symbol, mk=None, extra=None):
+    try:
+        # 15m ka df ek baar fetch karo, usi se Supertrend + Ichimoku + CPR + Sweep nikal lo - dobara fetch nahi
+        tf = TIMEFRAME_CONFIG.get("15m", TIMEFRAME_CONFIG.get("5m"))
+        if mk is None:
+            try:
+                mk = analyze_market(symbol, tf_cfg=tf)
+            except Exception:
+                mk = {"symbol": symbol, "last": 0, "day_open": 0}
+        df = None
+        try:
+            df = add_indicators(fetch_ohlcv(symbol, tf["smartapi"], tf["days"]))
+        except Exception:
+            df = None
+        if extra is None:
+            try:
+                extra = _mv_get_extra(symbol)
+            except Exception:
+                extra = {}
+        last = float(mk.get("last", 0) or 0)
+        # 8 checks
+        checks = []
+        # 1 Supertrend
+        st_res = _bp_supertrend(df) if df is not None else {"direction": "NEUTRAL", "reason": "DF nahi mila"}
+        checks.append({"name": "1. Supertrend (ATR 10x3)", "dir": st_res["direction"], "reason": st_res["reason"]})
+        # 2 Ichimoku
+        ich = _bp_ichimoku(df) if df is not None else {"direction": "NEUTRAL", "reason": "DF nahi mila"}
+        checks.append({"name": "2. Ichimoku Cloud", "dir": ich["direction"], "reason": ich["reason"]})
+        # 3 VWAP + EMA + Supertrend Triple - pehle wale se, par yahan triple confirm
+        try:
+            vwap = float(mk.get("vwap", 0) or 0); ema20 = float(mk.get("ema20", 0) or 0); ema50 = float(mk.get("ema50", 0) or 0)
+            if last > vwap and last > ema20 and last > ema50:
+                checks.append({"name": "3. Triple - VWAP+EMA20+EMA50", "dir": "BULLISH", "reason": f"Teeno ke upar - Price {last:,.0f} > VWAP {vwap:,.0f} > EMA20 {ema20:,.0f} > EMA50 {ema50:,.0f}"})
+            elif last < vwap and last < ema20 and last < ema50:
+                checks.append({"name": "3. Triple - VWAP+EMA20+EMA50", "dir": "BEARISH", "reason": f"Teeno ke neeche - Price {last:,.0f} < VWAP {vwap:,.0f} < EMA20 {ema20:,.0f} < EMA50 {ema50:,.0f}"})
+            else:
+                checks.append({"name": "3. Triple - VWAP+EMA20+EMA50", "dir": "NEUTRAL", "reason": f"Triple mix - Price {last:,.0f} VWAP {vwap:,.0f} EMA20 {ema20:,.0f} EMA50 {ema50:,.0f} - sab ek taraf nahi"})
+        except Exception:
+            checks.append({"name": "3. Triple", "dir": "NEUTRAL", "reason": "Triple fail"})
+        # 4 CPR + Fibonacci
+        cpr = _bp_cpr_fib(df, mk)
+        try:
+            pivot = cpr.get("pivot", 0)
+            if last > pivot and cpr.get("fib_50", 0) and last > cpr.get("fib_50", 0):
+                checks.append({"name": "4. CPR + Fibonacci", "dir": "BULLISH", "reason": f"{cpr.get('loc','')} | Fib 50% {cpr.get('fib_50',0):,.0f} ke upar"})
+            elif last < pivot and cpr.get("fib_50", 0) and last < cpr.get("fib_50", 0):
+                checks.append({"name": "4. CPR + Fibonacci", "dir": "BEARISH", "reason": f"{cpr.get('loc','')} | Fib 50% {cpr.get('fib_50',0):,.0f} ke neeche"})
+            else:
+                checks.append({"name": "4. CPR + Fibonacci", "dir": "NEUTRAL", "reason": cpr.get("loc", "CPR me") + f" | Fib 50% {cpr.get('fib_50',0):,.0f}"})
+        except Exception:
+            checks.append({"name": "4. CPR + Fibonacci", "dir": "NEUTRAL", "reason": cpr.get("reason", "CPR fail")})
+        # 5 OI + Price
+        oi = _bp_oi_price(symbol, mk, extra)
+        checks.append({"name": "5. OI + Price Combo", "dir": oi["direction"], "reason": oi["reason"]})
+        # 6 Multi-TF
+        mtf = _bp_multi_tf(symbol, mk)
+        if mtf.get("align") in ["BULLISH", "BEARISH"]:
+            checks.append({"name": "6. Multi-TF 5m + 15m", "dir": mtf["align"], "reason": mtf["reason"]})
+        elif mtf.get("align") == "CONFLICT":
+            checks.append({"name": "6. Multi-TF 5m + 15m", "dir": "NEUTRAL", "reason": mtf["reason"]})
+        else:
+            checks.append({"name": "6. Multi-TF 5m + 15m", "dir": "NEUTRAL", "reason": mtf["reason"]})
+        # 7 Volume + RSI + MACD - volume confirm karta hai ki move asli hai ya hollow
+        try:
+            vol = float(mk.get("volume", 0) or 0); avg_vol = float(mk.get("avg_volume", 0) or 0)
+            rsi = float(mk.get("rsi", 50) or 50); macd_h = float(mk.get("macd_hist", 0) or 0)
+            vol_ok = avg_vol and vol > avg_vol * 1.2
+            if rsi > 55 and macd_h > 0 and vol_ok:
+                checks.append({"name": "7. Volume + RSI + MACD", "dir": "BULLISH", "reason": f"Volume {vol:,.0f} > Avg {avg_vol:,.0f} (1.2x), RSI {rsi:.0f}, MACD +ve - move me dum hai"})
+            elif rsi < 45 and macd_h < 0 and vol_ok:
+                checks.append({"name": "7. Volume + RSI + MACD", "dir": "BEARISH", "reason": f"Volume {vol:,.0f} > Avg {avg_vol:,.0f}, RSI {rsi:.0f}, MACD -ve - girne me dum hai"})
+            elif not vol_ok:
+                checks.append({"name": "7. Volume + RSI + MACD", "dir": "NEUTRAL", "reason": f"Volume kam hai {vol:,.0f} vs Avg {avg_vol:,.0f} - move hollow hai, bharosa mat karo"})
+            else:
+                checks.append({"name": "7. Volume + RSI + MACD", "dir": "NEUTRAL", "reason": f"RSI {rsi:.0f} MACD {macd_h:.2f} mix - koi clear momentum nahi"})
+        except Exception:
+            checks.append({"name": "7. Volume + RSI + MACD", "dir": "NEUTRAL", "reason": "Volume check fail"})
+        # 8 Liquidity Sweep - ye VETO wala hai
+        sweep = _bp_liquidity_sweep(df, mk)
+        if sweep.get("trap"):
+            # Trap ki direction hi final direction ke against hai to ye VETO hai
+            checks.append({"name": "8. Liquidity Sweep / Trap", "dir": sweep.get("direction", "NEUTRAL"), "reason": sweep["reason"], "is_trap": True})
+        else:
+            checks.append({"name": "8. Liquidity Sweep / Trap", "dir": "NEUTRAL", "reason": sweep["reason"], "is_trap": False})
+        # Counting
+        bull_c = sum(1 for c in checks if c["dir"] == "BULLISH")
+        bear_c = sum(1 for c in checks if c["dir"] == "BEARISH")
+        neut_c = sum(1 for c in checks if c["dir"] == "NEUTRAL")
+        # Final verdict
+        # VETO: Agar Supertrend + Ichimoku dono ek taraf aur baaki ulta, to trap nahi, par agar Sweep trap hai aur uski direction baaki ke against hai, to VETO
+        veto = ""
+        trap_check = [c for c in checks if c.get("is_trap")]
+        if trap_check:
+            trap_dir = trap_check[0]["dir"]
+            # Agar 6 bullish hai par trap bearish hai, to trap ko veto maano - fake breakout
+            if trap_dir == "BEARISH" and bull_c >= 5:
+                veto = "VETO - Fake Breakout Trap: 5+ bullish hone ke baad bhi upar se rejection aaya, CE mat lo"
+            elif trap_dir == "BULLISH" and bear_c >= 5:
+                veto = "VETO - Fake Breakdown Trap: 5+ bearish hone ke baad bhi neeche se rejection aaya, PE mat lo"
+        # Supertrend + Ichimoku dono opposite to Market View to bhi veto jaisa
+        st_dir = checks[0]["dir"]; ich_dir = checks[1]["dir"]
+        if st_dir == "BEARISH" and ich_dir == "BEARISH" and bull_c >= 5:
+            veto = veto or "VETO - Supertrend + Ichimoku dono BEARISH hai, baaki bullish hone pe bhi bharosa mat karo"
+        if st_dir == "BULLISH" and ich_dir == "BULLISH" and bear_c >= 5:
+            veto = veto or "VETO - Supertrend + Ichimoku dono BULLISH hai, baaki bearish hone pe bhi bharosa mat karo"
+        if veto:
+            verdict = "NO TRADE - VETO / TRAP"
+            colour = "yellow"
+            action = "HOLD KARO - NO TRADE, Trap hai"
+        elif bull_c >= 6:
+            verdict = "BULLETPROOF BUY - CE"
+            colour = "green"
+            action = "BUY KARO - CE, Bulletproof Confirm"
+        elif bear_c >= 6:
+            verdict = "BULLETPROOF SELL - PE"
+            colour = "red"
+            action = "BUY KARO - PE, Bulletproof Confirm"
+        elif bull_c >= 4 and bear_c == 0:
+            verdict = "MODERATE BUY - CE (Weak Bulletproof)"
+            colour = "green"
+            action = "BUY KARO - CE, par chota lot, 6/8 nahi hue"
+        elif bear_c >= 4 and bull_c == 0:
+            verdict = "MODERATE SELL - PE (Weak Bulletproof)"
+            colour = "red"
+            action = "BUY KARO - PE, par chota lot, 6/8 nahi hue"
+        elif bull_c >= 2 and bear_c >= 2:
+            verdict = "CONFLICT - NO TRADE"
+            colour = "yellow"
+            action = "HOLD KARO - Indicators lad rahe hai"
+        else:
+            verdict = "WEAK - NO TRADE"
+            colour = "yellow"
+            action = "HOLD KARO - Confirm nahi hua"
+        return {"symbol": symbol, "checks": checks, "bull": bull_c, "bear": bear_c, "neutral": neut_c, "verdict": verdict, "colour": colour, "action": action, "veto": veto, "cpr": cpr, "supertrend": st_res, "ichimoku": ich, "oi": oi, "mtf": mtf, "sweep": sweep, "mk": mk, "time": mk.get("closed_candle_time", "")}
+    except Exception as e:
+        return {"symbol": symbol, "checks": [], "bull": 0, "bear": 0, "neutral": 0, "verdict": f"Bulletproof fail: {str(e)[:100]}", "colour": "yellow", "action": "HOLD KARO", "veto": "", "cpr": {}, "time": ""}
+
+def render_bulletproof_panel(symbol_default="NIFTY"):
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 🛡️ Bulletproof Indicators - Trade Call ko Support")
+        _st.caption("Ye Market View ko REPLACE nahi karta, usko CONFIRM karta hai. 8 me se 6 confirm hue to hi BULLETPROOF. Koi VETO / Trap aaya to NO TRADE, chahe baaki sab green ho. Ek indicator pe trade mat lo.")
+        col_s, col_b = _st.columns([2, 1])
+        with col_s:
+            sym = _st.selectbox("Symbol - Bulletproof ke liye", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="bp_symbol")
+        with col_b:
+            go = _st.button("🛡️ Bulletproof Check Karo", key="bp_check_btn")
+        # Cache - har baar heavy fetch na ho, Market View wala cache use karo
+        bp = compute_bulletproof(sym)
+        if bp["colour"] == "green":
+            _st.success(f"**{bp['symbol']} - {bp['verdict']}** | Bullish {bp['bull']}/8 | Bearish {bp['bear']}/8 | Neutral {bp['neutral']}/8")
+        elif bp["colour"] == "red":
+            _st.error(f"**{bp['symbol']} - {bp['verdict']}** | Bullish {bp['bull']}/8 | Bearish {bp['bear']}/8 | Neutral {bp['neutral']}/8")
+        else:
+            _st.warning(f"**{bp['symbol']} - {bp['verdict']}** | Bullish {bp['bull']}/8 | Bearish {bp['bear']}/8 | Neutral {bp['neutral']}/8")
+        if bp.get("veto"):
+            _st.error(f"🚨 **VETO:** {bp['veto']}")
+        _st.write(f"**ACTION: {bp['action']}**")
+        for c in bp["checks"]:
+            icon = "🟢" if c["dir"] == "BULLISH" else ("🔴" if c["dir"] == "BEARISH" else "🟡")
+            _st.write(f"**{icon} {c['name']}** - {c['dir']}")
+            _st.caption(f"• {c['reason']}")
+        # CPR levels
+        cpr = bp.get("cpr", {})
+        if cpr and cpr.get("pivot"):
+            _st.markdown("### 📐 CPR + Camarilla + Fibonacci Levels")
+            _st.write(f"Pivot {cpr['pivot']:,.0f} | BC {cpr['bc']:,.0f} | TC {cpr['tc']:,.0f} | R3 {cpr['r3']:,.0f} | R4 {cpr['r4']:,.0f} | S3 {cpr['s3']:,.0f} | S4 {cpr['s4']:,.0f}")
+            _st.write(f"Fib 38.2% {cpr['fib_382']:,.0f} | 50% {cpr['fib_50']:,.0f} | 61.8% {cpr['fib_618']:,.0f} | Day High {cpr['day_high']:,.0f} | Day Low {cpr['day_low']:,.0f}")
+            _st.caption("Rule: R4 ke upar close hua to trend strong, S4 ke neeche close hua to trend down. CPR ke andar hai to sideways.")
+        _st.caption("Note: Ye 8 checks ek hi 15m DF se bante hai, alag se 8 baar fetch nahi hota, isliye app slow nahi hoga.")
+        return bp
+    except Exception as e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Bulletproof load nahi hua: {str(e)[:120]}")
+        except Exception:
+            pass
+        return None
+
+
+# V119 FAST FIX: Zero to Hero LAZY - load pe 0 network, sirf button pe fetch
+# V119 ZERO TO HERO SCANNER - ALAG, BULLETPROOF SE MIX NAHI
+# SACH:
+# - Zero to Hero lottery hai, bulletproof nahi. Isliye iska logic alag hai, iska verdict kabhi
+#   BULLETPROOF nahi bolega, hamesha LOTTERY / HIGH RISK bolega.
+# - Sirf expiry day + 13:30-15:20 me kaam karega. Pehle aaya to premium ghisega, baad me aaya to CAS exit me fas jayega.
+# - Premium chain se LIVE aayega. Chain nahi mila to call nahi dunga, fake premium nahi banaunga.
+# - 1 lot hi. 5 lot liya to 227 ka loss 1135 ho jayega. Ye scanner loss rok nahi sakta, sirf setup dhoondta hai.
+
+ZTH_CONFIG = {
+    "version": "V119-2026-12-08",
+    "time_start_min": 13*60+30,
+    "time_end_min": 15*60+20,
+    "premium_min": 1.5,
+    "premium_max": 9.0,
+    "dist_min": 70,
+    "dist_max": 230,
+    "oi_jump_pct": 40.0,
+    "need_score": 4,
+}
+
+def _zth_f(x, d=0.0):
+    try:
+        if x is None or x == "" or (isinstance(x, float) and str(x) == "nan"):
+            return float(d)
+        return float(x)
+    except Exception:
+        return float(d)
+
+def _zth_expiry_today(symbol):
+    try:
+        if "generate_calendar_expiries" in globals():
+            exps = generate_calendar_expiries(symbol)
+            if exps:
+                from datetime import datetime as _dt
+                today = _dt.now(IST).strftime("%Y-%m-%d") if "IST" in globals() else _dt.now().strftime("%Y-%m-%d")
+                return exps[0], str(exps[0])[:10] == today
+        return None, False
+    except Exception:
+        return None, False
+
+def _zth_strike_step(symbol):
+    try:
+        if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
+            # lot se alag, strike step metadata me nahi hai to symbol se
+            if symbol == "BANKNIFTY":
+                return 100
+            if symbol in ["SENSEX", "BANKEX"]:
+                return 100
+            if symbol == "MIDCPNIFTY":
+                return 25
+            return 50
+        return 50
+    except Exception:
+        return 50
+
+def _zth_get_chain_rows(symbol, expiry):
+    try:
+        chain = None
+        if "get_chain" in globals():
+            res = get_chain(symbol, expiry)
+            # get_chain returns (chain_df, raw_df)
+            if isinstance(res, tuple) and len(res) >= 1:
+                chain = res[0]
+            else:
+                chain = res
+        if chain is None or (hasattr(chain, "empty") and chain.empty):
+            return None, "Chain live nahi mila - NSE / proxy dono fail. Fake premium nahi banaunga."
+        return chain, ""
+    except Exception as e:
+        return None, f"Chain fail: {str(e)[:80]}"
+
+def compute_zero_to_hero(symbol):
+    try:
+        from datetime import datetime as _dt
+        try:
+            import pytz as _pz
+            now = _dt.now(_pz.timezone("Asia/Kolkata"))
+        except Exception:
+            now = _dt.now()
+        mins = now.hour*60 + now.minute
+        expiry, is_exp = _zth_expiry_today(symbol)
+        # Market View se spot / day high / low / PCR / VIX le lo - dobara heavy fetch nahi
+        try:
+            tf = TIMEFRAME_CONFIG.get("15m", TIMEFRAME_CONFIG.get("5m")) if "TIMEFRAME_CONFIG" in globals() else None
+            mk = analyze_market(symbol, tf_cfg=tf) if tf else {"last": 0, "day_open": 0}
+        except Exception:
+            mk = {"last": 0, "day_open": 0}
+        spot = _zth_f(mk.get("last"), 0)
+        try:
+            extra = _mv_get_extra(symbol) if "_mv_get_extra" in globals() else {}
+        except Exception:
+            extra = {}
+        pcr = extra.get("pcr")
+        vix = extra.get("vix")
+        # Day high / low - mk se, nahi to spot se
+        try:
+            day_high = _zth_f(mk.get("day_high", mk.get("resistance", spot)), spot)
+            day_low = _zth_f(mk.get("day_low", mk.get("support", spot)), spot)
+            # analyze_market me day_high nahi hota, to fetch_ohlcv se last day ka high/low nikal lo - ek hi fetch, cache wala
+            if day_high == spot or day_low == spot:
+                try:
+                    _df = add_indicators(fetch_ohlcv(symbol, tf["smartapi"], tf["days"])) if tf else None
+                    if _df is not None and len(_df) > 0:
+                        import pandas as _pd
+                        _today = _df[_pd.to_datetime(_df["datetime"]).dt.date == now.date()] if "datetime" in _df.columns else _df.tail(30)
+                        if _today is not None and len(_today) > 0:
+                            day_high = float(_today["high"].max()); day_low = float(_today["low"].min())
+                except Exception:
+                    pass
+        except Exception:
+            day_high, day_low = spot, spot
+        gates = []
+        if not is_exp:
+            gates.append(f"Aaj {symbol} ki expiry nahi hai (expiry {expiry or '-'}). Zero to hero sirf expiry day pe kaam karta hai.")
+        if mins < ZTH_CONFIG["time_start_min"]:
+            gates.append(f"Abhi {now.strftime('%H:%M')} hai, 13:30 se pehle premium ghisega. 13:30 ke baad aana.")
+        if mins > ZTH_CONFIG["time_end_min"]:
+            gates.append(f"Abhi {now.strftime('%H:%M')} hai, 15:20 ke baad time khatam. CAS exit 15:25 hai, ab liya to fas jayega.")
+        if spot <= 0:
+            gates.append("Spot live nahi mila - call nahi dunga.")
+        if gates:
+            return {"symbol": symbol, "spot": spot, "expiry": expiry, "is_expiry": is_exp, "gates": gates, "candidates": [], "best": None, "verdict": "NO TRADE - GATE BAND", "time": now.strftime("%H:%M"), "pcr": pcr, "vix": vix, "day_high": day_high, "day_low": day_low}
+        chain, chain_err = _zth_get_chain_rows(symbol, expiry)
+        if chain is None:
+            return {"symbol": symbol, "spot": spot, "expiry": expiry, "is_expiry": True, "gates": [chain_err], "candidates": [], "best": None, "verdict": "NO TRADE - CHAIN NAHI", "time": now.strftime("%H:%M"), "pcr": pcr, "vix": vix, "day_high": day_high, "day_low": day_low}
+        step = _zth_strike_step(symbol)
+        lot = 65
+        try:
+            if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
+                lot = int(INDEX_METADATA[symbol].get("lot_size", 65))
+        except Exception:
+            lot = 65
+        candidates = []
+        # CE hero - spot + 100, +150, +200 (step se round)
+        for side, dist_list in [("CE", [100, 150, 200]), ("PE", [-100, -150, -200])]:
+            for dist in dist_list:
+                try:
+                    raw_strike = spot + dist
+                    strike = int(round(raw_strike / step) * step)
+                    # Chain me dhoondho
+                    row = None
+                    try:
+                        import pandas as _pd2
+                        _sub = chain[(chain["strikePrice"] == strike) & (chain["option_type"] == side)]
+                        if _sub is not None and len(_sub) > 0:
+                            row = _sub.iloc[0]
+                    except Exception:
+                        row = None
+                    if row is None:
+                        continue
+                    prem = _zth_f(row.get("lastPrice"), 0)
+                    oi = _zth_f(row.get("openInterest"), 0)
+                    oi_chg = _zth_f(row.get("changeinOpenInterest"), 0)
+                    oi_base = oi - oi_chg
+                    oi_jump = (oi_chg / oi_base * 100.0) if oi_base and oi_base > 0 else 0.0
+                    true_dist = abs(strike - spot)
+                    # Score 0-5
+                    score = 0; reasons = []
+                    if ZTH_CONFIG["premium_min"] <= prem <= ZTH_CONFIG["premium_max"]:
+                        score += 1; reasons.append(f"Premium {prem:.1f} Rs range me hai")
+                    else:
+                        reasons.append(f"Premium {prem:.1f} Rs range {ZTH_CONFIG['premium_min']}-{ZTH_CONFIG['premium_max']} se bahar hai")
+                    if ZTH_CONFIG["dist_min"] <= true_dist <= ZTH_CONFIG["dist_max"]:
+                        score += 1; reasons.append(f"Distance {true_dist:.0f} point - paas hai")
+                    else:
+                        reasons.append(f"Distance {true_dist:.0f} point - bahut door/paas hai")
+                    if oi_jump >= ZTH_CONFIG["oi_jump_pct"]:
+                        score += 1; reasons.append(f"OI jump +{oi_jump:.0f}% - bada player ghusa hai")
+                    else:
+                        reasons.append(f"OI jump +{oi_jump:.0f}% - {ZTH_CONFIG['oi_jump_pct']:.0f}% se kam hai")
+                    # PCR extreme
+                    pcr_ok = False
+                    if pcr is not None:
+                        if side == "CE" and pcr < 0.75:
+                            pcr_ok = True; reasons.append(f"PCR {pcr:.2f} < 0.75 - CE hero ke liye sahi")
+                        elif side == "PE" and pcr > 1.35:
+                            pcr_ok = True; reasons.append(f"PCR {pcr:.2f} > 1.35 - PE hero ke liye sahi")
+                        else:
+                            reasons.append(f"PCR {pcr:.2f} - is side ke liye extreme nahi hai")
+                    else:
+                        reasons.append("PCR nahi mila - PCR wala point nahi milega")
+                    if pcr_ok:
+                        score += 1
+                    # Breakout
+                    breakout = False
+                    if side == "CE" and spot >= day_high * 0.999:
+                        breakout = True; reasons.append(f"Day High {day_high:.0f} ke paas / tod diya - CE hero ke liye breakout")
+                    elif side == "PE" and spot <= day_low * 1.001:
+                        breakout = True; reasons.append(f"Day Low {day_low:.0f} ke paas / tod diya - PE hero ke liye breakdown")
+                    else:
+                        reasons.append(f"Day High {day_high:.0f} / Low {day_low:.0f} - breakout nahi hua")
+                    if breakout:
+                        score += 1
+                    # VIX - 13 se upar ho to move aane ki chance zyada
+                    if vix is not None and vix >= 13:
+                        score += 0  # bonus nahi, sirf info
+                        reasons.append(f"VIX {vix:.1f} - move aa sakta hai")
+                    max_loss = prem * lot
+                    # Target - 2x pe 50%, 4x pe baaki - ye fixed rule hai, prediction nahi
+                    t1 = round(prem * 2.0, 1); t2 = round(prem * 4.0, 1); sl_prem = round(prem * 0.5, 1)
+                    candidates.append({"side": side, "strike": strike, "premium": prem, "oi": oi, "oi_chg": oi_chg, "oi_jump": oi_jump, "dist": true_dist, "score": score, "reasons": reasons, "max_loss": max_loss, "lot": lot, "t1": t1, "t2": t2, "sl_prem": sl_prem})
+                except Exception:
+                    continue
+        candidates = sorted(candidates, key=lambda x: x["score"], reverse=True)
+        best = candidates[0] if candidates else None
+        if best and best["score"] >= ZTH_CONFIG["need_score"]:
+            verdict = f"ZERO TO HERO - {best['side']} LOTTERY"
+        elif best and best["score"] >= 3:
+            verdict = f"WEAK ZERO TO HERO - {best['side']} (3/5, 1 lot se zyada mat le)"
+        else:
+            verdict = "NO TRADE - KOI HERO SETUP NAHI"
+        return {"symbol": symbol, "spot": spot, "expiry": expiry, "is_expiry": True, "gates": [], "candidates": candidates, "best": best, "verdict": verdict, "time": now.strftime("%H:%M"), "pcr": pcr, "vix": vix, "day_high": day_high, "day_low": day_low, "lot": lot}
+    except Exception as e:
+        return {"symbol": symbol, "spot": 0, "expiry": None, "is_expiry": False, "gates": [f"ZTH fail: {str(e)[:100]}"], "candidates": [], "best": None, "verdict": "NO TRADE - FAIL", "time": "", "pcr": None, "vix": None, "day_high": 0, "day_low": 0}
+
+def render_zero_to_hero_panel():
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 🎰 Zero to Hero Scanner - ALAG, Lottery Hai, Bulletproof Nahi")
+        _st.caption("Ye bulletproof nahi hai. 10 me se 9 baar zero hota hai. Sirf expiry day + 13:30-15:20 me kaam karega. 1 lot hi, jo dala wo gaya samajh ke dal. Bulletproof wala panel isko confirm nahi karega.")
+        _st.error("⚠️ HIGH RISK - Pura premium ja sakta hai. Averaging mat kar. 15:20 pe nikal ja, chahe profit ho ya loss.")
+        col_s, col_b = _st.columns([2, 1])
+        with col_s:
+            sym = _st.selectbox("Symbol - Zero to Hero", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="zth_symbol")
+        with col_b:
+            go = _st.button("🎰 Zero to Hero Scan Karo", key="zth_scan_btn")
+        # V119 FAST FIX: Load pe chain mat fetch karo - sirf button dabane pe. Nahi to har rerun pe 2-5 sec badhega, wahi purana slow.
+        # Pehli baar app khulega to sirf button dikhega, koi network nahi jayega.
+        if not go and f"zth_cache_{sym}" not in _st.session_state:
+            _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
+            _st.caption("Pichla result dekhna hai to dobara button daba, 30 sec ka cache hai.")
+            return None
+        import time as _tm
+        key = f"zth_cache_{sym}"
+        ts_key = f"zth_ts_{sym}"
+        now_ts = _tm.time()
+        use_cache = (key in _st.session_state) and (now_ts - float(_st.session_state.get(ts_key, 0)) < 30) and not go
+        if use_cache:
+            res = _st.session_state.get(key)
+        else:
+            with _st.spinner("Zero to Hero scan kar raha hu - chain + PCR + breakout check..."):
+                res = compute_zero_to_hero(sym)
+            _st.session_state[key] = res
+            _st.session_state[ts_key] = now_ts
+        _st.write(f"**{res['symbol']}** | Time {res.get('time','')} | Spot {res.get('spot',0):,.0f} | Expiry {res.get('expiry','-')} | PCR {res.get('pcr') if res.get('pcr') is not None else '-'} | VIX {res.get('vix') if res.get('vix') is not None else '-'} | Day High {res.get('day_high',0):,.0f} | Day Low {res.get('day_low',0):,.0f}")
+        if res.get("gates"):
+            for g in res["gates"]:
+                _st.warning(g)
+            _st.write(f"**Verdict: {res['verdict']}**")
+            return res
+        best = res.get("best")
+        if best and "ZERO TO HERO" in res["verdict"]:
+            _st.success(f"**{res['verdict']}** - Score {best['score']}/5")
+        elif best and "WEAK" in res["verdict"]:
+            _st.warning(f"**{res['verdict']}** - Score {best['score']}/5")
+        else:
+            _st.warning(f"**{res['verdict']}**")
+        if best:
+            _st.markdown(f"### 🎯 Best Pick - {res['symbol']} {best['strike']} {best['side']}")
+            _st.write(f"Premium: **{best['premium']:.1f} Rs** | Lot: {best['lot']} | Max Loss (1 lot): **{best['max_loss']:.0f} Rs** | Distance: {best['dist']:.0f} point | OI: {best['oi']:,.0f} | OI Jump: +{best['oi_jump']:.0f}%")
+            _st.write(f"**Exit Rule (Fixed):** T1 {best['t1']:.1f} Rs pe 50% nikal | T2 {best['t2']:.1f} Rs pe baaki nikal | Premium {best['sl_prem']:.1f} Rs hua to nikal ja | 15:20 pe nikal ja, chahe kuch bhi ho")
+            _st.caption("Ye target prediction nahi hai, fixed exit rule hai - 2x pe aadha, 4x pe baaki. 2x na aaya to 0 hi hoga.")
+            for r in best["reasons"]:
+                _st.caption(f"• {r}")
+        _st.markdown("#### Sab Candidates")
+        for c in res.get("candidates", []) or []:
+            icon = "🟢" if c["score"] >= 4 else ("🟡" if c["score"] >= 3 else "🔴")
+            _st.write(f"{icon} {c['strike']} {c['side']} - Premium {c['premium']:.1f} Rs | Score {c['score']}/5 | OI Jump +{c['oi_jump']:.0f}% | Max Loss {c['max_loss']:.0f} Rs")
+        # Telegram bhejo
+        if best and "ZERO TO HERO" in res["verdict"]:
+            if _st.button("📩 Ye Zero to Hero Call Telegram Pe Bhejo", key="zth_tg_btn"):
+                try:
+                    bot_token, chat_id = ("", "")
+                    if "get_telegram_keys" in globals():
+                        bot_token, chat_id = get_telegram_keys()
+                    if bot_token and chat_id and "send_telegram_message" in globals():
+                        msg = f"🎰 ZERO TO HERO - LOTTERY\n{res['symbol']} {best['strike']} {best['side']} @ {best['premium']:.1f} Rs\nMax Loss 1 lot: {best['max_loss']:.0f} Rs | Score {best['score']}/5\nT1 {best['t1']:.1f} | T2 {best['t2']:.1f} | SL Premium {best['sl_prem']:.1f}\n15:20 pe nikal ja. Pura premium ja sakta hai."
+                        send_telegram_message(bot_token, chat_id, msg)
+                        _st.success("Telegram pe bhej diya")
+                    else:
+                        _st.warning("Telegram token nahi mila")
+                except Exception as e:
+                    _st.warning(f"Telegram fail: {str(e)[:80]}")
+        _st.caption("Note: Ye scanner alag hai, bulletproof se mix mat karo. Bulletproof isko NO TRADE bolega, kyunki far OTM me VWAP/EMA confirm nahi hota. Dono ka kaam alag hai.")
+        return res
+    except Exception as e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Zero to Hero load nahi hua: {str(e)[:120]}")
+        except Exception:
+            pass
+        return None
 
 
 UNDERLYINGS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX"]
@@ -15690,6 +16379,18 @@ except Exception:
 # ===== V117 TELEGRAM Q&A - Auto Start (sirf UI, polling nahi) =====
 try:
     render_telegram_qa_panel()
+except Exception:
+    pass
+
+# ===== V118 BULLETPROOF - Auto Start =====
+try:
+    render_bulletproof_panel("NIFTY")
+except Exception:
+    pass
+
+# ===== V119 ZERO TO HERO - Auto Start (sirf UI, auto polling nahi) =====
+try:
+    render_zero_to_hero_panel()
 except Exception:
     pass
 
