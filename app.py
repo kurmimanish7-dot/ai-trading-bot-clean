@@ -1,3 +1,7 @@
+# ===== V121 TELEGRAM REMEMBER - REFRESH PE TOKEN/CHAT NA UDE =====
+# V121: Refresh = naya session, Streamlit Cloud ka persistent_settings.json reboot pe wipe ho jata hai, isliye file se yaad nahi rehta tha.
+# FIX: Priority = URL Query (?tg_token= & tg_chat=) > session_state > Secrets > File. URL browser me rehta hai, isliye refresh pe bhi yaad rehta hai.
+# + Secrets me daala to hamesha ke liye yaad rahega, URL ki bhi zaroorat nahi.
 # ===== V119 ZERO TO HERO SCANNER - ALAG, LOTTERY =====
 # V119: Zero to Hero - expiry day + 13:30-15:20 + far OTM + OI jump + PCR extreme + breakout. Bulletproof se alag.
 # ===== V118 BULLETPROOF + V117 TELEGRAM Q&A =====
@@ -2772,6 +2776,7 @@ def render_bulletproof_panel(symbol_default="NIFTY"):
         return None
 
 
+# V120 AUTO-TELEGRAM: Scan dabate hi Telegram auto-send, app band hai to popup nahi aayega
 # V119 FAST FIX: Zero to Hero LAZY - load pe 0 network, sirf button pe fetch
 # V119 ZERO TO HERO SCANNER - ALAG, BULLETPROOF SE MIX NAHI
 # SACH:
@@ -3042,9 +3047,32 @@ def render_zero_to_hero_panel():
         for c in res.get("candidates", []) or []:
             icon = "🟢" if c["score"] >= 4 else ("🟡" if c["score"] >= 3 else "🔴")
             _st.write(f"{icon} {c['strike']} {c['side']} - Premium {c['premium']:.1f} Rs | Score {c['score']}/5 | OI Jump +{c['oi_jump']:.0f}% | Max Loss {c['max_loss']:.0f} Rs")
-        # Telegram bhejo
+        # V120 AUTO-TELEGRAM: Scan dabate hi agar ZERO TO HERO bana to khud Telegram pe bhej dega, dusra button dabane ki zaroorat nahi.
+        # Par dhyan rahe - ye sirf tab hoga jab app KHULA hai aur tune SCAN dabaya hai. App band hai to koi call banega hi nahi, koi popup nahi aayega.
+        # Duplicate se bachne ke liye last sent call yaad rakhta hai - wahi call dobara nahi bhejega.
         if best and "ZERO TO HERO" in res["verdict"]:
-            if _st.button("📩 Ye Zero to Hero Call Telegram Pe Bhejo", key="zth_tg_btn"):
+            try:
+                import time as _tm2
+                _sig = f"{res['symbol']}_{best['strike']}_{best['side']}_{best['premium']:.1f}"
+                _last_sig = _st.session_state.get("zth_last_tg_sig", "")
+                _last_ts = float(_st.session_state.get("zth_last_tg_ts", 0))
+                if _sig != _last_sig or (_tm2.time() - _last_ts > 1800):
+                    _bt, _ct = ("", "")
+                    if "get_telegram_keys" in globals():
+                        _bt, _ct = get_telegram_keys()
+                    if _bt and _ct and "send_telegram_message" in globals():
+                        _msg = f"🎰 ZERO TO HERO - LOTTERY\n{res['symbol']} {best['strike']} {best['side']} @ {best['premium']:.1f} Rs\nMax Loss 1 lot: {best['max_loss']:.0f} Rs | Score {best['score']}/5\nT1 {best['t1']:.1f} | T2 {best['t2']:.1f} | SL Premium {best['sl_prem']:.1f}\n15:20 pe nikal ja. Pura premium ja sakta hai."
+                        send_telegram_message(_bt, _ct, _msg)
+                        _st.session_state["zth_last_tg_sig"] = _sig
+                        _st.session_state["zth_last_tg_ts"] = _tm2.time()
+                        _st.success("📩 Telegram pe auto bhej diya - phone pe popup aana chahiye (Telegram ka notification ON hai to)")
+                    else:
+                        _st.warning("Telegram token nahi mila, isliye auto popup nahi bheja. Telegram settings check kar.")
+                else:
+                    _st.caption("Yehi call pehle hi Telegram pe bheja hua hai, dobara nahi bheja.")
+            except Exception as _e:
+                _st.caption(f"Auto Telegram fail: {str(_e)[:60]}")
+            if _st.button("📩 Ye Zero to Hero Call Telegram Pe Dobara Bhejo", key="zth_tg_btn"):
                 try:
                     bot_token, chat_id = ("", "")
                     if "get_telegram_keys" in globals():
@@ -3550,25 +3578,37 @@ def send_telegram_alert(bot_token, chat_id, message):
 
 
 def get_telegram_keys():
-    """V55.3 BULLETPROOF - Get token/chat from ALL sources - SURE SHOT"""
+    """V121 REMEMBER - URL Query > UI > Secrets > File - Refresh pe na ude"""
     bot_token = ""
     chat_id = ""
-    
-    # 1. UI inputs (tg_token, tg_chat from sidebar) - HIGHEST PRIORITY
+
+    # 0. URL QUERY PARAMS - SABSE PEHLE (refresh pe browser URL yaad rakhta hai)
     try:
-        if 'tg_token' in st.session_state and st.session_state['tg_token']:
+        qp = st.query_params
+        if not bot_token:
+            _qt = qp.get("tg_token", "")
+            if _qt:
+                bot_token = str(_qt).strip()
+        if not chat_id:
+            _qc = qp.get("tg_chat", "")
+            if _qc:
+                chat_id = str(_qc).strip()
+    except Exception:
+        pass
+
+    # 1. UI inputs (tg_token, tg_chat from sidebar)
+    try:
+        if not bot_token and 'tg_token' in st.session_state and st.session_state['tg_token']:
             bot_token = str(st.session_state['tg_token']).strip()
-    except Exception as _clean_e:
-        logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+    except Exception:
         pass
     try:
-        if 'tg_chat' in st.session_state and st.session_state['tg_chat']:
+        if not chat_id and 'tg_chat' in st.session_state and st.session_state['tg_chat']:
             chat_id = str(st.session_state['tg_chat']).strip()
-    except Exception as _clean_e:
-        logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+    except Exception:
         pass
-    
-    # 2. Persistent file (page close ke baad bhi)
+
+    # 2. Persistent file (page close ke baad bhi - Cloud pe wipe ho sakta hai, isliye last me)
     if not bot_token or not chat_id:
         try:
             ps = st.session_state.get('persistent_settings', {})
@@ -3576,10 +3616,9 @@ def get_telegram_keys():
                 bot_token = str(ps.get('tg_token')).strip()
             if not chat_id and ps.get('tg_chat'):
                 chat_id = str(ps.get('tg_chat')).strip()
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
-    
+
     # 3. Try loading from file directly
     if not bot_token or not chat_id:
         try:
@@ -3594,38 +3633,33 @@ def get_telegram_keys():
                             chat_id = str(data.get('tg_chat')).strip()
                         if bot_token and chat_id:
                             break
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
-    
-    # 4. Secrets fallback
+
+    # 4. Secrets fallback - PERMANENT (Streamlit Cloud Secrets kabhi wipe nahi hota)
     if not bot_token:
         try:
             bot_token = secret("TELEGRAM_BOT_TOKEN") or ""
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
     if not bot_token:
         try:
             if hasattr(st, 'secrets') and "TELEGRAM_BOT_TOKEN" in st.secrets:
                 bot_token = str(st.secrets["TELEGRAM_BOT_TOKEN"]).strip()
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
     if not chat_id:
         try:
             chat_id = secret("TELEGRAM_CHAT_ID") or ""
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
     if not chat_id:
         try:
             if hasattr(st, 'secrets') and "TELEGRAM_CHAT_ID" in st.secrets:
                 chat_id = str(st.secrets["TELEGRAM_CHAT_ID"]).strip()
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
-    
+
     return bot_token.strip(), chat_id.strip()
 
 def get_telegram_keys_debug():
@@ -8652,35 +8686,92 @@ def render_market_status_banner_v183():
 
 PAPER_TRADING = True
 
-# Telegram Alert Settings - PERSISTENT V53
+# Telegram Alert Settings - V121 REMEMBER - Refresh pe na ude
 with st.sidebar.expander("📱 Telegram EMERGENCY EXIT Alert", expanded=False):
-    st.caption("BotFather se bot banao, token + chat ID daalo")
-    # Load persistent values
-    ps = st.session_state.get('persistent_settings', {})
-    default_token = ps.get('tg_token', TELEGRAM_BOT_TOKEN)
-    default_chat = ps.get('tg_chat', TELEGRAM_CHAT_ID)
+    st.caption("Ek baar daalo, refresh pe bhi yaad rahega. Permanent ke liye Secrets me daalo (neeche tareeka hai).")
+    # V121: Priority = URL Query > Persistent File > Secrets. URL browser me rehta hai, isliye refresh pe yaad rehta hai.
+    _qp = {}
+    try:
+        _qp = dict(st.query_params)
+    except Exception:
+        _qp = {}
+    _qp_token = str(_qp.get("tg_token", "") or "").strip()
+    _qp_chat = str(_qp.get("tg_chat", "") or "").strip()
+    ps = st.session_state.get('persistent_settings', {}) or {}
+    # Secrets se default (permanent)
+    try:
+        _sec_t = str(st.secrets.get("TELEGRAM_BOT_TOKEN", "") or "").strip() if hasattr(st, 'secrets') else ""
+    except Exception:
+        _sec_t = ""
+    try:
+        _sec_c = str(st.secrets.get("TELEGRAM_CHAT_ID", "") or "").strip() if hasattr(st, 'secrets') else ""
+    except Exception:
+        _sec_c = ""
+    if not _sec_t:
+        try:
+            _sec_t = str(TELEGRAM_BOT_TOKEN or "").strip()
+        except Exception:
+            _sec_t = ""
+    if not _sec_c:
+        try:
+            _sec_c = str(TELEGRAM_CHAT_ID or "").strip()
+        except Exception:
+            _sec_c = ""
+    default_token = _qp_token or ps.get('tg_token', '') or _sec_t or ""
+    default_chat = _qp_chat or ps.get('tg_chat', '') or _sec_c or ""
     default_enabled = ps.get('tg_enabled', False)
     default_entry = ps.get('tg_entry_enabled', True)
     default_exit = ps.get('tg_exit_enabled', True)
-    
+
+    # V121: Agar Secrets me hai to dikhao ki permanent hai, baar-baar daalne ki zaroorat nahi
+    if _sec_t and _sec_c:
+        st.success("✅ Secrets me saved hai - permanent, refresh pe kabhi nahi udega.")
+    elif _qp_token or _qp_chat:
+        st.info("🔗 URL me saved hai - refresh pe yaad rahega. Permanent ke liye Secrets me bhi daal do.")
+
     tg_token = st.text_input("Bot Token", value=default_token, type="password", key="tg_token")
     tg_chat = st.text_input("Chat ID", value=default_chat, key="tg_chat")
     tg_enabled = st.checkbox("Enable EMERGENCY EXIT Telegram Alert", value=default_enabled, key="tg_enabled")
     tg_entry_enabled = st.checkbox("Enable ENTRY Alert (3 Light + Confidence)", value=default_entry, key="tg_entry_enabled")
     tg_exit_enabled = st.checkbox("Enable EXIT Alert (All Exits)", value=default_exit, key="tg_exit_enabled")
-    
-    # Auto-save telegram settings whenever changed
+
+    # V121 AUTO-REMEMBER: Type karte hi URL + File dono me save karo, taaki refresh pe wapas aaye
     try:
+        _need_save = False
+        if tg_token and tg_token.strip() != _qp_token:
+            try:
+                st.query_params["tg_token"] = tg_token.strip()
+                _need_save = True
+            except Exception:
+                pass
+        if tg_chat and str(tg_chat).strip() != _qp_chat:
+            try:
+                st.query_params["tg_chat"] = str(tg_chat).strip()
+                _need_save = True
+            except Exception:
+                pass
+        # File me bhi save karo (backup)
         try:
             save_persistent_settings({'tg_token': tg_token, 'tg_chat': tg_chat, 'tg_enabled': tg_enabled, 'tg_entry_enabled': tg_entry_enabled, 'tg_exit_enabled': tg_exit_enabled})
+            if 'persistent_settings' not in st.session_state:
+                st.session_state['persistent_settings'] = {}
             st.session_state['persistent_settings'].update({'tg_token': tg_token, 'tg_chat': tg_chat, 'tg_enabled': tg_enabled, 'tg_entry_enabled': tg_entry_enabled, 'tg_exit_enabled': tg_exit_enabled})
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+        except Exception:
             pass
-    except Exception as _clean_e:
-        logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
+    except Exception:
         pass
-    
+
+    if st.button("💾 Save & Remember in this Phone", key="tg_save_remember_v121"):
+        try:
+            if tg_token:
+                st.query_params["tg_token"] = tg_token.strip()
+            if tg_chat:
+                st.query_params["tg_chat"] = str(tg_chat).strip()
+            save_persistent_settings({'tg_token': tg_token, 'tg_chat': tg_chat, 'tg_enabled': tg_enabled, 'tg_entry_enabled': tg_entry_enabled, 'tg_exit_enabled': tg_exit_enabled})
+            st.success("✅ Saved! Ab refresh karo, token/chat wahi rahega. URL me save hua hai.")
+        except Exception as _e:
+            st.error(f"Save fail: {_e}")
+
     if st.button("Test Telegram Alert", key="tg_test"):
         if tg_token and tg_chat:
             ok = send_telegram_alert(tg_token, tg_chat, "✅ *Test Alert - AI Trading Bot*\n\nBot working! EMERGENCY EXIT alerts ON hai.")
@@ -8690,16 +8781,36 @@ with st.sidebar.expander("📱 Telegram EMERGENCY EXIT Alert", expanded=False):
                 st.error("Failed - Token/Chat ID check karo")
         else:
             st.warning("Token + Chat ID daalo pehle")
-    
+
+    if st.button("🗑️ Forget / Clear Saved Token", key="tg_clear_v121"):
+        try:
+            if "tg_token" in st.query_params:
+                del st.query_params["tg_token"]
+            if "tg_chat" in st.query_params:
+                del st.query_params["tg_chat"]
+            st.session_state['tg_token'] = ""
+            st.session_state['tg_chat'] = ""
+            save_persistent_settings({'tg_token': '', 'tg_chat': ''})
+            st.success("Cleared! Ab dobara daalna padega.")
+        except Exception:
+            pass
+
     st.markdown("""
+    **Permanent wala tareeka (1 baar karo, kabhi dobara nahi daalna padega):**
+    1. Streamlit Cloud me app kholo > Manage app > Settings > Secrets
+    2. Ye paste karo:
+    ```
+    TELEGRAM_BOT_TOKEN = "123456:ABC..."
+    TELEGRAM_CHAT_ID = "123456789"
+    ```
+    3. Save + Reboot. Bas, ab UI me daalne ki zaroorat hi nahi.
+    **Phone wala tareeka:** Upar Token + Chat daal ke **Save & Remember** dabao, URL me save ho jayega, refresh pe yaad rahega.
     **Kaise banaye:**
     1. Telegram pe @BotFather search karo
     2. /newbot → Name do → Token milega (123456:ABC...)
     3. Apne bot ko /start karo
     4. Chat ID: @userinfobot pe /start → ID milega
-    5. Yaha Token + Chat ID daalo + Enable karo
     """)
-
 
 st.markdown(
     """
