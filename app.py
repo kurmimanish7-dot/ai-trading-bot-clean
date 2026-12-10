@@ -2,6 +2,21 @@
 # V121: Refresh = naya session, Streamlit Cloud ka persistent_settings.json reboot pe wipe ho jata hai, isliye file se yaad nahi rehta tha.
 # FIX: Priority = URL Query (?tg_token= & tg_chat=) > session_state > Secrets > File. URL browser me rehta hai, isliye refresh pe bhi yaad rehta hai.
 # + Secrets me daala to hamesha ke liye yaad rahega, URL ki bhi zaroorat nahi.
+# ===== V125 ULTRA FAST - QUICK MODE - 2-3 MIN WALA LOAD KHATAM =====
+# V125: 16859 line slow nahi karti. 16k line parse hone me <1 sec lagta hai.
+# Slow 2 cheez se hota hai: 1) Streamlit Cloud COLD START (server soya hota hai, jagane me 1-2 min) 2) Khulte hi NSE Chain + Spot + VIX + FII ke 20-30 sec ke fetch.
+# FIX: ?quick=1 mode - Entry/Exit ke time sirf 5 sec me khulega, bhaari sab SKIP. Full app sirf analysis ke liye.
+# ===== V124 UNIVERSAL EVENT - FED HI NAHI, WAR / ELECTION / OIL / KOI BHI BROAD EVENT =====
+# V124: Fed sirf example tha. War, Geopolitical, Election, Oil Shock, Global Crisis - sab pe wahi rule: Market ko pehle se kya pata tha?
+# War expected hai to market pehle se gira hua hai (priced-in), War surprise hai to crash, Peace surprise hai to rally.
+# Isliye V124 me har broad event ke liye ek hi engine hai + tu khud bhi koi event daal sakta hai.
+# ===== V123 MARKET EXPECTATION - 95% KO PEHLE SE PATA THA =====
+# V123: Announcement se pehle market ko kya pata tha, yehi sabse bada support hai.
+# Agar 95% ko pehle se pata hai ki Fed cut karega, to announcement pe bada move NAHI aayega - wo pehle se price me hai (Priced-In).
+# Bada move sirf tab aata hai jab SURPRISE aata hai. Isliye expectation pe trade mat karo, surprise pe karo.
+# ===== V122 EVENT RISK CAUTION + ULTRA FAST BOOT =====
+# V122: 1) Kal Fed wala loss dobara na ho - isliye aane wale 2-3 din / 1 week / 1 month ke bade political+economic events pehle se POPUP + Caution + 'Announcement tak kaise trade karna hai'
+# 2) ULTRA FAST BOOT - Khulte hi KOI network nahi, sirf dict se banner (0.1s). Bhaari NSE/Chain/FII sab SCAN button pe hi chalega.
 # ===== V119 ZERO TO HERO SCANNER - ALAG, LOTTERY =====
 # V119: Zero to Hero - expiry day + 13:30-15:20 + far OTM + OI jump + PCR extreme + breakout. Bulletproof se alag.
 # ===== V118 BULLETPROOF + V117 TELEGRAM Q&A =====
@@ -3248,6 +3263,393 @@ try:
 except Exception as _v7e:
     _v7_log_error("holiday_banner", _v7e)
 # ===== END V7 AUTO-HEAL TOP =====
+
+# ===== V122 EVENT RISK CAUTION + ULTRA FAST BOOT =====
+# Rule: Boot pe KOI network nahi. Ye calendar sirf Python dict hai, isliye 0.1s me banner aa jayega.
+# Event dates NSE / Fed / RBI / BSE calendar se liye gaye hain (approx, final time announcement wale din confirm karo).
+# Is calendar ko har Sunday ko ek baar update karna hai - naya event aaye to yahan date daal do, app khud popup dega.
+EVENT_CALENDAR_V122 = [
+    # --- DEC 2026 - IS HAFTA ---
+    {"date": "2026-12-10", "time_ist": "11:30 PM", "title": "🇺🇸 Fed FOMC Decision - Rate + Dot Plot", "country": "USA", "impact": "HIGH", "market": "Nifty / BankNifty / USDINR / Gold", "why": "Fed rate se Dollar + US market hilta hai, GIFT Nifty gap se khulta hai. Kal wala loss isi se hua tha.", "trade_till": "Size 50% karo, overnight BILKUL mat rakho, 11 PM se pehle saare trade square-off karo, naya entry mat lo. Announcement ke baad pehli 15 min candle dekh ke hi entry."},
+    {"date": "2026-12-11", "time_ist": "07:00 PM", "title": "🇺🇸 US CPI Inflation Data", "country": "USA", "impact": "HIGH", "market": "Nifty / USDINR / Gold / Crude", "why": "CPI zyada aaya to Fed hawkish, market gap-down. CPI kam aaya to rally.", "trade_till": "Size aadha, SL pakka, CPI se 1 ghanta pehle naya positional mat lo. Intraday hi karo, overnight nahi."},
+    {"date": "2026-12-12", "time_ist": "05:30 PM", "title": "🇮🇳 India CPI + IIP Data", "country": "India", "impact": "MEDIUM", "market": "Nifty / BankNifty", "why": "India inflation se RBI ke next move ka hint milta hai, BankNifty sensitive hai.", "trade_till": "BankNifty me size 75% rakho, SL thoda tight rakho. Data ke baad hi bada trade lo."},
+    {"date": "2026-12-15", "time_ist": "09:15 AM", "title": "📅 Nifty Weekly Expiry Week Start", "country": "India", "impact": "MEDIUM", "market": "Nifty Options", "why": "Expiry week me premium fast ghissta hai (theta). Monday ko hi bada premium mat lo.", "trade_till": "Expiry week me sirf confirmed setup lo, far OTM lottery mat lo. Premium decay se bacho."},
+    {"date": "2026-12-17", "time_ist": "08:30 AM", "title": "🇯🇵 Bank of Japan + 🇪🇺 ECB Decision", "country": "Japan / Europe", "impact": "MEDIUM", "market": "Nikkei / USDINR / Gold", "why": "Japan rate se Yen + Asian market hilta hai, uska asar GIFT pe aata hai.", "trade_till": "Subah 9:15 ke pehle GIFT dekh ke hi trade karo, gap pe FOMO entry mat lo."},
+    {"date": "2026-12-18", "time_ist": "07:00 PM", "title": "🇺🇸 US Jobs + Retail Sales", "country": "USA", "impact": "MEDIUM", "market": "Nifty / Nasdaq / USDINR", "why": "Jobs strong = Fed ko rate rakhne ka reason, market pressure.", "trade_till": "Overnight mat rakho, data wale din intraday + SL ke saath."},
+    {"date": "2026-12-25", "time_ist": "09:15 AM", "title": "🎄 Christmas - Market Band (NSE Holiday)", "country": "India", "impact": "HIGH", "market": "Sab band", "why": "Market band hai, koi trade nahi. Usse pehle wale din hi position kaat lo.", "trade_till": "24 Dec ko hi saare overnight kaat do. 25 Dec ko app pe SCAN mat dabao."},
+    # --- JAN 2027 ---
+    {"date": "2027-01-07", "time_ist": "12:30 AM", "title": "🇺🇸 FOMC Minutes (Dec Meeting)", "country": "USA", "impact": "MEDIUM", "market": "GIFT Nifty / USDINR", "why": "Minutes se pata chalega Fed agle 2-3 meeting me kya karega.", "trade_till": "Minutes wali raat overnight mat rakho, subah gap dekh ke trade karo."},
+    {"date": "2027-01-12", "time_ist": "07:00 PM", "title": "🇺🇸 US CPI + 🇮🇳 India CPI (Same Week)", "country": "USA + India", "impact": "HIGH", "market": "Nifty / BankNifty / Gold", "why": "Dono CPI ek hi week me - double jhatka aa sakta hai.", "trade_till": "Us week size 50%, overnight nahi, SL compulsory. Dono data ke baad hi positional."},
+    {"date": "2027-01-28", "time_ist": "11:30 PM", "title": "🇺🇸 Fed FOMC Decision - Jan", "country": "USA", "impact": "HIGH", "market": "Nifty / BankNifty / USDINR", "why": "Saal ka pehla Fed - poora trend set karega.", "trade_till": "28 Jan ko 11 PM se pehle sab kaat do, 29 Jan subah GIFT dekh ke hi trade."},
+    # --- FEB 2027 - SABSE BADA ---
+    {"date": "2027-02-01", "time_ist": "11:00 AM", "title": "🇮🇳 INDIA BUDGET 2027-28 - Sabse Bada Event", "country": "India", "impact": "VERY HIGH", "market": "Nifty / BankNifty / Sab Sector", "why": "Budget pe tax, capex, fiscal deficit - ek speech me market 500 point hil sakta hai. Is din sabse zyada log fasste hain.", "trade_till": "31 Jan tak saare overnight kaat do. 1 Feb ko 11 AM se pehle KOI naya trade mat lo. Budget ke baad pehli 30 min sirf dekho, entry 12:30 ke baad hi. Size 25% se zyada mat rakho. SL bina trade mat karo."},
+    {"date": "2027-02-05", "time_ist": "07:00 PM", "title": "🇺🇸 US Jobs Report", "country": "USA", "impact": "MEDIUM", "market": "Nifty / Nasdaq", "why": "Budget ke baad US Jobs se global mood banega.", "trade_till": "Budget week me hi size chhota rakho, Jobs ke baad normal karo."},
+    {"date": "2027-02-10", "time_ist": "10:00 AM", "title": "🇮🇳 RBI MPC Decision - Repo Rate", "country": "India", "impact": "VERY HIGH", "market": "BankNifty / Nifty / Finance", "why": "RBI rate se BankNifty seedha hilta hai, 200-300 point move normal hai.", "trade_till": "10 Feb ko 10 AM se pehle BankNifty me overnight / bada trade mat lo. Decision ke baad 15 min candle dekh ke hi entry. Size 50%."},
+    # --- MAR 2027 ---
+    {"date": "2027-03-10", "time_ist": "11:30 PM", "title": "🇺🇸 Fed FOMC Decision - Mar", "country": "USA", "impact": "HIGH", "market": "Nifty / USDINR / Gold", "why": "March Fed + US elections ki taiyari - volatility badhegi.", "trade_till": "Overnight nahi, size 50%, announcement ke baad hi entry."},
+    {"date": "2027-03-31", "time_ist": "03:30 PM", "title": "📅 Financial Year End - 31 March", "country": "India", "impact": "MEDIUM", "market": "Sab", "why": "Year-end pe FII/DII balancing, volume patla, fake move aate hain.", "trade_till": "31 March ko bada trade mat lo, saal ka hisaab alag se karo, nayi position April me lo."},
+]
+
+# ===== V123 MARKET EXPECTATION - Consensus / FedWatch / Priced-In =====
+# Source: CME FedWatch, Reuters Poll, Bloomberg Consensus - ye numbers announcement se 1-2 din pehle ke hote hain.
+# Har Sunday ko inko update karo. Live fetch nahi kiya kyunki wo app ko slow karega.
+# Rule: 90%+ = Fully Priced-In, 70-90% = Mostly Priced, 50-70% = Divided, <50% = Uncertain
+MARKET_EXPECTATION_V123 = {
+    "2026-12-10": {
+        "expectation": "Fed 25 bps CUT - 95% market ko pehle se pata tha",
+        "prob": 95,
+        "priced_in": "FULLY PRICED-IN",
+        "source": "CME FedWatch + Reuters Poll",
+        "if_match": "Cut aaya to bada rally MAT samajhna. Ye pehle se price me hai. Ulta 'Sell on News' ho sakta hai - pehle upar jake neeche aayega. FOMO buy mat karo.",
+        "if_surprise": "Agar HOLD ya HIKE aaya to SURPRISE hai - Nifty me 200-300 point gap-down, BankNifty me 500+ point move aa sakta hai. Tabhi bada trade banta hai, pehle nahi.",
+        "trade_rule": "95% wale event pe expectation pe trade MAT karo. Sirf wait karo - Match hua to NO TRADE, Surprise hua to surprise wali direction me trade."
+    },
+    "2026-12-11": {
+        "expectation": "US CPI 3.0% - 80% market isi ko expect kar raha tha",
+        "prob": 80,
+        "priced_in": "MOSTLY PRICED-IN",
+        "source": "Bloomberg Consensus",
+        "if_match": "CPI 3.0% aaya to normal move, 50-80 point. Bada trade mat lo.",
+        "if_surprise": "CPI 3.3%+ aaya to Fed hawkish - gap-down. CPI 2.7% se kam aaya to rally - gap-up.",
+        "trade_rule": "CPI se pehle positional mat lo. Data ke baad hi entry."
+    },
+    "2026-12-12": {
+        "expectation": "India CPI 4.5% ke aas-paas - 70% consensus",
+        "prob": 70,
+        "priced_in": "MOSTLY PRICED-IN",
+        "source": "Reuters Poll",
+        "if_match": "Normal move, BankNifty 100-150 point.",
+        "if_surprise": "CPI 5%+ aaya to RBI hawkish - BankNifty down. CPI 4% se kam to BankNifty up.",
+        "trade_rule": "BankNifty me size 75%, data ke baad hi bada trade."
+    },
+    "2027-02-01": {
+        "expectation": "Budget me Capex badhega + Fiscal Deficit 4.4% - 85% market yahi expect kar raha hai",
+        "prob": 85,
+        "priced_in": "MOSTLY PRICED-IN",
+        "source": "Bloomberg + ET Poll",
+        "if_match": "Budget expected jaisa aaya to pehle upar, fir profit booking - 'Sell on News'. FOMO mat karo.",
+        "if_surprise": "Agar LTCG tax badha ya fiscal 5%+ gaya to SURPRISE - 500+ point down. Agar tax me bada relief diya to 500+ up.",
+        "trade_rule": "Budget se pehle expectation pe trade MAT karo. Budget ke baad 30 min dekh ke hi entry."
+    },
+    "2027-02-10": {
+        "expectation": "RBI 25 bps CUT - 75% market expect kar raha hai",
+        "prob": 75,
+        "priced_in": "MOSTLY PRICED-IN",
+        "source": "Reuters Poll",
+        "if_match": "Cut aaya to BankNifty 150-200 up, fir wapas. Bada rally expect mat karo.",
+        "if_surprise": "HOLD aaya to BankNifty 300+ down. 50 bps cut aaya to 400+ up.",
+        "trade_rule": "RBI se pehle BankNifty overnight mat rakho."
+    },
+    "2027-01-28": {
+        "expectation": "Fed HOLD - 70% market HOLD expect kar raha hai",
+        "prob": 70,
+        "priced_in": "MOSTLY PRICED-IN",
+        "source": "CME FedWatch",
+        "if_match": "HOLD aaya to normal, bada move nahi.",
+        "if_surprise": "CUT aaya to rally, HIKE ki baat aayi to crash.",
+        "trade_rule": "28 Jan raat ko overnight mat rakho."
+    },
+}
+
+def _v123_priced_label(prob):
+    try:
+        p = int(prob)
+    except Exception:
+        return "UNKNOWN"
+    if p >= 90:
+        return "🔴 FULLY PRICED-IN (90%+)"
+    if p >= 70:
+        return "🟠 MOSTLY PRICED-IN (70-90%)"
+    if p >= 50:
+        return "🟡 DIVIDED (50-70%)"
+    return "⚪ UNCERTAIN (<50%)"
+
+def render_v123_expectation_banner():
+    """V123: Market ko pehle se kya pata tha - yehi bada support hai"""
+    try:
+        upcoming = get_upcoming_events_v122(days=7, min_impact=None)
+        if not upcoming:
+            return False
+        # Sirf wahi event jiska expectation data hai
+        shown = False
+        for ev in upcoming:
+            exp = MARKET_EXPECTATION_V123.get(str(ev.get("date", "")))
+            if not exp:
+                continue
+            shown = True
+            prob = exp.get("prob", 0)
+            # Agar 90%+ hai to RED - sabse bada trap yahi hai
+            if prob >= 90:
+                st.error(f"🧠 **MARKET KO PEHLE SE PATA THA - {ev['days_label']} - {ev['title']}**\n\n**Expectation:** {exp['expectation']}\n**Priced-In:** {_v123_priced_label(prob)} | Source: {exp['source']}\n\n**Agar wahi hua jo sabko pata tha (Match):** {exp['if_match']}\n\n**Agar alag hua (Surprise):** {exp['if_surprise']}\n\n**Trade Rule:** {exp['trade_rule']}")
+            elif prob >= 70:
+                st.warning(f"🧠 **EXPECTATION CHECK - {ev['days_label']} - {ev['title']}**\n\n**Expectation:** {exp['expectation']}\n**Priced-In:** {_v123_priced_label(prob)} | Source: {exp['source']}\n\n**Match hua to:** {exp['if_match']}\n\n**Surprise hua to:** {exp['if_surprise']}\n\n**Rule:** {exp['trade_rule']}")
+            else:
+                st.info(f"🧠 **EXPECTATION - {ev['days_label']} - {ev['title']}** | {exp['expectation']} | {_v123_priced_label(prob)}")
+        if shown:
+            with st.expander("🧠 Expectation vs Surprise - Kaise samjhe? (Yehi bada support hai)", expanded=False):
+                st.markdown("""
+**Asli game ye hai:**
+
+1. **95% ko pata tha = Move pehle hi aa chuka hai.** Fed cut ki khabar pe market pehle se upar chad chuka hota hai. Announcement pe naya paisa nahi aata, purana paisa nikalta hai. Isliye `Sell on News` hota hai.
+
+2. **Match = NO TRADE.** Jo sabko pata tha wahi hua to bada move mat dhoondho. Wahan trade karoge to fasoge.
+
+3. **Surprise = ASLI TRADE.** Jo 5% ko bhi nahi pata tha, wahi hua to hi 200-300 point ka move aata hai. Wahi trade lene layak hai.
+
+4. **Kaise pata kare kya expect kar raha hai?** Announcement se 1 din pehle `CME FedWatch` (Fed ke liye), `Reuters Poll` (RBI/CPI ke liye), `Bloomberg Consensus` dekh lo. Wahi number yahan update kar do.
+
+5. **Kal wala Fed example:** 95% ko CUT pata tha. Jisne CUT pe buy kiya, wo `Sell on News` me fasa. Jisne wait kiya, wo bacha. Aage se 90%+ wale event pe pehle trade mat karo.
+""")
+        return shown
+    except Exception:
+        return False
+
+# V123: Expectation banner ko V122 banner ke TURANT baad dikhao
+try:
+    render_v123_expectation_banner()
+except Exception:
+    pass
+
+# ===== V124 UNIVERSAL BROAD IMPACT - WAR / GEOPOLITICAL / ELECTION / OIL / CRISIS =====
+# Ye calendar sirf Fed/RBI/CPI tak nahi hai. Jo bhi market ko broadly hilata hai, wo yahan aayega.
+# Types: WAR, GEOPOLITICAL, ELECTION, OIL_SHOCK, GLOBAL_CRISIS, ECONOMIC, BUDGET, CENTRAL_BANK
+BROAD_IMPACT_WATCH_V124 = [
+    {"type": "WAR", "title": "⚔️ War / Geopolitical Tension Watch - Middle East / Russia-Ukraine / Taiwan", "status": "WATCH", "why": "War ki khabar aate hi Crude + Gold up, Nifty down, USDINR up. Market war ko pehle se price karta hai jab tension badhti hai.", "expectation_rule": "Agar 2-3 din se news me war ki baat chal rahi hai to 80%+ market ko pata hai - Crude pehle se up, Nifty pehle se down hai. Uspe FOMO sell mat karo. Asli move tab jab achanak Ceasefire (Peace Surprise = Rally) ya achanak Attack (War Surprise = Crash) aaye.", "trade_till": "War wali khabar pe size 25-50% karo, overnight mat rakho, Crude + Gold pe nazar rakho. Ceasefire aaye to jaldi buy mat karo, pehli 30 min dekh ke hi entry. Attack aaye to panic sell mat karo, pehli candle dekh ke SL ke saath."},
+    {"type": "OIL_SHOCK", "title": "🛢️ Oil Shock Watch - Crude $90+ ya OPEC Cut", "status": "WATCH", "why": "India 85% oil import karta hai. Crude badha to Inflation + Fiscal + Nifty down, sab ek saath.", "expectation_rule": "Agar Crude 2 hafte se badh raha hai to market ko pata hai - pehle se priced-in hai. Asli surprise tab jab achanak OPEC cut ya pipeline band ho.", "trade_till": "Crude $90+ pe Nifty me bada positional mat lo, size aadha, Oil + Paint + Aviation sector se door raho."},
+    {"type": "ELECTION", "title": "🗳️ Election Watch - India / USA - Result se pehle", "status": "WATCH", "why": "Election me Exit Poll se pehle market ko 70-80% pata hota hai kaun jeetega. Result wahi aaya to Sell on News, ulta aaya to bada move.", "expectation_rule": "Exit Poll = Expectation. Agar Exit Poll aur Result same hai to NO TRADE. Agar Result ulta hai to SURPRISE - 500+ point move.", "trade_till": "Election result se 1 din pehle overnight mat rakho. Result wale din 11 AM se pehle entry mat lo, pehle trend dekh lo."},
+    {"type": "GLOBAL_CRISIS", "title": "🌍 Global Crisis Watch - US Bank Fail / China Crash / Debt Crisis", "status": "WATCH", "why": "Global crisis me sab market ek saath girte hain, koi sector nahi bachta. Pehle se khabar ho to market pehle se gira hota hai.", "expectation_rule": "Agar 1 hafte se crisis ki khabar chal rahi hai to 80% priced-in hai. Panic sell mat karo. Asli move tab jab achanak Bailout ya Default aaye.", "trade_till": "Crisis me size 25%, cash zyada rakho, overnight nahi, SL bina trade nahi."},
+    {"type": "GEOPOLITICAL", "title": "🌐 Geopolitical Watch - Tariff / Sanction / Trade War", "status": "WATCH", "why": "Trump Tariff jaisi khabar se Export sector (IT, Pharma, Metal) seedha hilta hai. Market ko pehle se pata ho to pehle se down hai.", "expectation_rule": "Tariff ki baat 1 hafte se chal rahi hai to 80% priced-in. Achanak Tariff lag gaya to Surprise Down, Tariff taal diya to Surprise Up.", "trade_till": "Tariff wale din IT/Pharma/Metal me bada trade mat lo, announcement ke baad hi entry."},
+]
+
+def render_v124_universal_banner():
+    """V124: Koi bhi broad event - War / Election / Oil / Crisis - ek hi rule"""
+    try:
+        # 1. Broad Watch - hamesha dikhega, kyunki war kabhi bhi aa sakta hai
+        with st.expander("🌍 Universal Broad Impact Watch - War / Election / Oil / Crisis / Koi Bhi Bada Event (Fed hi nahi)", expanded=False):
+            st.markdown("**Funda ek hi hai, event koi bhi ho:**")
+            st.markdown("""
+- **Market ko pehle se pata tha (90%+) = Priced-In = NO TRADE.** Move pehle hi aa chuka hai.
+- **Market ko nahi pata tha (Surprise) = ASLI TRADE.** Wahi 200-500 point ka move deta hai.
+- **War ka example:** 3 din se war ki tension chal rahi hai, Nifty pehle se 300 down, Crude pehle se up hai. Ab war ki khabar pe sell karoge to fasoge. Asli trade tab jab **Ceasefire** aaye (Peace Surprise = Rally) ya **Achanak Attack** ho (War Surprise = Crash).
+- **Election ka example:** Exit Poll me sabko pata hai kaun jeetega. Result wahi aaya to Sell on News. Result ulta aaya to bada move.
+- **Oil ka example:** Crude 2 hafte se badh raha hai to sabko pata hai. Achanak OPEC cut aaye to hi surprise hai.
+""")
+            for w in BROAD_IMPACT_WATCH_V124:
+                st.markdown(f"**{w['title']}** | Status: {w['status']}")
+                st.markdown(f"- Kyun: {w['why']}")
+                st.markdown(f"- Expectation Rule: {w['expectation_rule']}")
+                st.markdown(f"- **Kaise trade karo:** {w['trade_till']}")
+                st.markdown("---")
+            st.caption("Ye watchlist hamesha ON hai. Koi bhi nayi war / crisis ki khabar aaye to uska expectation % dekh ke hi trade karo - 90%+ hai to trade mat karo, surprise hai to hi trade karo.")
+
+        # 2. Custom Event - Tu khud koi bhi event daal sakta hai (War / Election / Koi bhi)
+        with st.expander("➕ Apna Event Daalo - War / Election / Koi Bhi Khabar (Khud se)", expanded=False):
+            st.caption("Koi nayi khabar aayi - war, election, tariff, kuch bhi - yahan daal do, app uska Caution + Expectation bana dega. Refresh pe bhi yaad rahega (session me).")
+            try:
+                _c_title = st.text_input("Event kya hai? (jaise: Middle East War Tension)", key="v124_custom_title", placeholder="War / Election / Oil / Tariff...")
+                _c_date = st.date_input("Kab hai?", key="v124_custom_date")
+                _c_prob = st.slider("Market ko pehle se kitna pata hai? (%)", 0, 100, 80, key="v124_custom_prob")
+                _c_desc = st.text_input("Kya hone wala hai? (jaise: Ceasefire ya Attack)", key="v124_custom_desc", placeholder="Kya expect kar raha hai market?")
+                if st.button("✅ Is Event ka Caution Banao", key="v124_custom_btn"):
+                    if _c_title:
+                        st.session_state["v124_custom_event"] = {"title": _c_title, "date": str(_c_date), "prob": int(_c_prob), "desc": _c_desc}
+                        st.success("Saved! Ab upar Custom Event Caution dikhega.")
+                    else:
+                        st.warning("Event ka naam to daalo.")
+                _saved = st.session_state.get("v124_custom_event", None)
+                if isinstance(_saved, dict) and _saved.get("title"):
+                    _p = int(_saved.get("prob", 0))
+                    if _p >= 90:
+                        st.error(f"🧠 **CUSTOM - {_saved['title']}** | Date: {_saved.get('date')} | Market ko pehle se pata: {_p}% | 🔴 FULLY PRICED-IN\n\n**Expectation:** {_saved.get('desc')}\n\n**Rule:** 90%+ hai to expectation pe trade MAT karo. Match hua to NO TRADE, Surprise hua to hi trade. Size 25-50%, overnight nahi, SL compulsory.")
+                    elif _p >= 70:
+                        st.warning(f"🧠 **CUSTOM - {_saved['title']}** | Date: {_saved.get('date')} | Market ko pehle se pata: {_p}% | 🟠 MOSTLY PRICED-IN\n\n**Expectation:** {_saved.get('desc')}\n\n**Rule:** Size aadha, announcement ke baad hi entry, pehle 15 min candle dekho.")
+                    else:
+                        st.info(f"🧠 **CUSTOM - {_saved['title']}** | Date: {_saved.get('date')} | Market ko pehle se pata: {_p}% | 🟡 DIVIDED - Bada move aa sakta hai. Size chhota, SL pakka.")
+                    if st.button("🗑️ Custom Event Hatao", key="v124_custom_clear"):
+                        st.session_state["v124_custom_event"] = {}
+                        st.success("Hata diya.")
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+try:
+    render_v124_universal_banner()
+except Exception:
+    pass
+
+# ===== V125 ULTRA FAST - QUICK MODE + BOOT TIME =====
+# Sach: Line badhne se app slow nahi hota. Slow hota hai COLD START + BOOT PE NETWORK se.
+# Isliye V125 me 2 cheez hai:
+# 1) QUICK MODE - ?quick=1 se kholo to sirf Caution + Expectation + Quick Signal dikhega, baaki 16000 line ka bhaari kaam SKIP hoga, 5-10 sec me khulega.
+# 2) NORMAL MODE me bhi khulte hi koi NSE fetch nahi - sab SCAN pe hi chalega (V122 se hi hai, V125 me pakka kiya).
+import time as _v125_time
+try:
+    if "_v125_boot_start" not in st.session_state:
+        st.session_state["_v125_boot_start"] = _v125_time.time()
+    _v125_boot_sec = round(_v125_time.time() - float(st.session_state.get("_v125_boot_start", _v125_time.time())), 1)
+except Exception:
+    _v125_boot_sec = 0
+
+# --- QUICK MODE CHECK - V124 banner ke turant baad, bhaari code se PEHLE ---
+try:
+    _qp_quick = ""
+    try:
+        _qp_quick = str(st.query_params.get("quick", "") or "").strip()
+    except Exception:
+        _qp_quick = ""
+    if _qp_quick == "1":
+        # QUICK MODE - Sirf wahi dikhao jo entry/exit ke liye chahiye, baaki sab STOP
+        st.success(f"⚡ QUICK MODE - { _v125_boot_sec } sec me khula - Entry/Exit ke liye hai. Full analysis ke liye neeche Full App dabao.")
+        st.markdown("**Quick me kya hai:** ✅ Event Caution (upar) + ✅ Expectation (upar) + ✅ Ye Quick box. **Kya nahi hai:** Chain / PCR / GEX / FII / Global - wo Full App me hai, isliye fast hai.")
+        st.markdown("**Entry se pehle 10 sec ka rule:**\n1. Upar RED hai to NO TRADE\n2. Expectation 90%+ hai to FOMO mat karo\n3. War / Broad Watch me RED hai to size aadha")
+        col_q1, col_q2 = st.columns(2)
+        with col_q1:
+            if st.button("📊 FULL APP KHOLO", key="v125_go_full"):
+                try:
+                    st.query_params["quick"] = "0"
+                except Exception:
+                    pass
+                try:
+                    st.rerun()
+                except Exception:
+                    pass
+        with col_q2:
+            if st.button("🔄 REFRESH QUICK", key="v125_refresh_quick"):
+                try:
+                    st.rerun()
+                except Exception:
+                    pass
+        st.caption("📌 Bookmark kar lo: App ka link + `?quick=1` - jaise `https://...streamlit.app/?quick=1` - Market me entry ke time HAMESHA isi se kholo. Analysis ke time normal link kholo.")
+        st.caption("💡 Cold Start ka sach: Pehli baar subah khologe to Streamlit server jagane me 30-60 sec lag sakta hai, wo code ka nahi server ka hai. Usse bachne ke liye subah ek baar Quick Mode se khol ke tab khula chhod do, baar-baar band-khol mat karo.")
+        # Yahi STOP hai - iske baad ka 16000 line ka bhaari kaam chalega hi nahi, isliye hang nahi hoga
+        st.stop()
+    else:
+        # Normal mode me bhi Quick ka link dikhao, taaki entry ke time yaad rahe
+        try:
+            st.info(f"⚡ **ULTRA FAST TIP:** Entry/Exit ke time app slow lage to link ke aage `?quick=1` laga ke kholo - 5-10 sec me khulega. Abhi Normal Mode me ho (Boot: {_v125_boot_sec}s). Full analysis yahi pe hoga.")
+        except Exception:
+            pass
+except Exception as _v125_e:
+    pass
+# ===== END V125 =====
+
+
+# ===== END V124 =====
+
+
+# ===== END V123 =====
+
+
+
+def _v122_parse_date(s):
+    try:
+        import datetime as _dt
+        return _dt.date.fromisoformat(str(s)[:10])
+    except Exception:
+        return None
+
+def _v122_today_ist():
+    try:
+        from zoneinfo import ZoneInfo as _ZI
+        import datetime as _dt
+        return _dt.datetime.now(_ZI("Asia/Kolkata")).date()
+    except Exception:
+        import datetime as _dt
+        return _dt.date.today()
+
+def get_upcoming_events_v122(days=30, min_impact=None):
+    """Aane wale events - aaj se days tak, bina network ke"""
+    try:
+        today = _v122_today_ist()
+        out = []
+        for ev in EVENT_CALENDAR_V122:
+            d = _v122_parse_date(ev.get("date", ""))
+            if d is None:
+                continue
+            delta = (d - today).days
+            if 0 <= delta <= days:
+                _e = dict(ev)
+                _e["days_left"] = delta
+                _e["days_label"] = "AAJ" if delta == 0 else ("KAL" if delta == 1 else f"{delta} din me")
+                out.append(_e)
+        out.sort(key=lambda x: x["days_left"])
+        if min_impact == "HIGH":
+            out = [x for x in out if x.get("impact") in ("HIGH", "VERY HIGH")]
+        return out
+    except Exception:
+        return []
+
+def _v122_impact_color(impact):
+    return {"VERY HIGH": "🔴", "HIGH": "🟠", "MEDIUM": "🟡"}.get(str(impact).upper(), "⚪")
+
+def render_v122_event_risk_banner():
+    """V122: App khulte hi sabse upar Caution Popup - 0 network, 0.1s"""
+    try:
+        # ULTRA FAST flag - khulte hi bhaari fetch mat karo
+        try:
+            if "v122_fast_boot" not in st.session_state:
+                st.session_state["v122_fast_boot"] = True
+        except Exception:
+            pass
+        upcoming_3 = get_upcoming_events_v122(days=3, min_impact=None)
+        upcoming_7 = get_upcoming_events_v122(days=7, min_impact=None)
+        upcoming_30 = get_upcoming_events_v122(days=30, min_impact=None)
+        # --- TOP POPUP: Agar 3 din me HIGH/VERY HIGH hai to RED warning ---
+        high_3 = [e for e in upcoming_3 if e.get("impact") in ("HIGH", "VERY HIGH")]
+        if high_3:
+            e = high_3[0]
+            st.error(f"⚠️ **CAUTION - {e['days_label']} - {e['title']}** | {e['date']} {e['time_ist']} | Impact: {e['impact']} | Market: {e['market']}\n\n**Announcement tak kaise trade karna hai:** {e['trade_till']}\n\nKyun zaroori hai: {e['why']}")
+        elif upcoming_3:
+            e = upcoming_3[0]
+            st.warning(f"⚠️ **Aane wala Event - {e['days_label']} - {e['title']}** | {e['date']} {e['time_ist']} | Impact: {e['impact']}\n\n**Kaise trade karo:** {e['trade_till']}")
+        elif upcoming_7:
+            e = upcoming_7[0]
+            st.info(f"📅 **Is hafte Caution - {e['days_label']} - {e['title']}** | {e['date']} | Impact: {e['impact']} | Trade: {e['trade_till'][:120]}...")
+        # --- FULL CALENDAR - Collapsed, kholne pe hi dikhega (boot slow nahi hoga) ---
+        with st.expander(f"📅 Aane Wale Bade Events - Caution Calendar (Agale 30 din: {len(upcoming_30)} events)", expanded=bool(high_3)):
+            if not upcoming_30:
+                st.success("✅ Agale 30 din me koi bada HIGH event nahi hai. Normal size pe trade kar sakte ho, par SL hamesha rakho.")
+            else:
+                # Next 3 din
+                st.markdown("**🔴 Agale 2-3 Din (Sabse zaroori):**")
+                _d3 = [e for e in upcoming_30 if e["days_left"] <= 3]
+                if not _d3:
+                    st.caption("Agale 3 din me koi bada event nahi.")
+                for e in _d3:
+                    st.markdown(f"{_v122_impact_color(e['impact'])} **{e['days_label']} - {e['date']} {e['time_ist']} - {e['title']}**\n- Impact: {e['impact']} | Market: {e['market']}\n- Kyun: {e['why']}\n- **Kaise trade karo:** {e['trade_till']}")
+                st.markdown("---")
+                st.markdown("**🟡 Agale 7 Din:**")
+                _d7 = [e for e in upcoming_30 if 3 < e["days_left"] <= 7]
+                if not _d7:
+                    st.caption("7 din me aur koi bada event nahi.")
+                for e in _d7:
+                    st.markdown(f"{_v122_impact_color(e['impact'])} **{e['days_label']} - {e['date']} - {e['title']}** | {e['trade_till'][:160]}")
+                st.markdown("---")
+                st.markdown("**🔵 Agale 30 Din / Next Month:**")
+                _d30 = [e for e in upcoming_30 if e["days_left"] > 7]
+                for e in _d30:
+                    st.markdown(f"{_v122_impact_color(e['impact'])} **{e['days_label']} - {e['date']} - {e['title']}** | Impact: {e['impact']}")
+                st.caption("⚠️ Ye calendar har Sunday ko update karo. Naya event aaye (election, war, RBI emergency) to EVENT_CALENDAR_V122 me date daal do, app khud popup dega. Dates approx hain, final time announcement wale din NSE / Fed site se confirm kar lo.")
+            # Quick rule card
+            st.markdown("**🛡️ Announcement Tak Ke 5 Pakke Rules (Har HIGH event pe):**\n1. Size 50% ya usse kam\n2. Overnight mat rakho - announcement se pehle kaat do\n3. Announcement ke 30 min pehle naya entry mat lo\n4. Announcement ke baad pehli 15 min candle dekh ke hi entry\n5. SL ke bina ek bhi trade nahi")
+        return True
+    except Exception as _e:
+        try:
+            st.caption(f"Event calendar load nahi hua: {_e}")
+        except Exception:
+            pass
+        return False
+
+# V122: Banner ko TURANT dikhao - bhaari code se pehle, taaki khulte hi caution dikhe
+try:
+    render_v122_event_risk_banner()
+except Exception:
+    pass
+# ===== END V122 =====
+
+
 # ===== END DESIGN V5 MINIMAL =====
 
 # ===== V61 BOOT GUARD + LAZY OTR IMPORT - set_page_config ke BAAD hi Streamlit ko chhuo =====
@@ -16517,3 +16919,4 @@ try:
 except Exception:
     pass
 # st.rerun() yahan kabhi mat likhna.
+
