@@ -1,3 +1,20 @@
+# ===== V127 BANKNIFTY MAX PAIN + LAST SETTING REMEMBER (17-Dec-2026) =====
+# Bug 1 (screenshot): BANKNIFTY select, Max Pain 25,000. Jad 3 jagah thi:
+#  (a) Max Pain valid range 20000-35000 hardcode thi (NIFTY ki range) - BankNifty ka asli
+#      Max Pain ~59,000 chain/Quantsapp se aaye bhi to REJECT ho jata tha.
+#  (b) PCR/MaxPain cache EK hi slot tha (_last_pcr_value/_last_max_pain) - index ka naam
+#      cache me tha hi nahi, isliye NIFTY ka PCR/MaxPain BANKNIFTY pe LIVE bol ke dikhta tha.
+#  (c) Spot STALE/None ho to fallback hardcode 25000.0 tha - wahi screenshot wala 25,000 hai.
+# FIX: Cache per-index (_last_pcr_value_BANKNIFTY type), Max Pain range per-index +
+#  spot se 15% se zyada door ho to reject, Max Pain na aaye to "—" + STALE (fake 25,000 kabhi nahi).
+#  Saath me spot map ki wahi galti: FINNIFTY pe BankNifty spot, MIDCP/BANKEX pe NIFTY spot
+#  aata tha (6 jagah) - ab galat index ka spot kabhi nahi, na mile to None/STALE.
+# Bug 2: Refresh pe wapas NIFTY. Jad: selectbox index=0 hardcode, refresh = naya session,
+#  session_state udd jata hai. FIX V121 Telegram wala hi tarika: URL query (?idx=BANKNIFTY
+#  &exp=2026-12-29&opt=BOTH&tf=15m&seg=index) > persistent file > default. URL browser me
+#  rehta hai isliye pull-down refresh pe wahi last setting khulegi. Index badlo to us index
+#  ki apni saved expiry aayegi, purane index ki expiry zabardasti nahi lagegi.
+# ===== END V127 HEADER =====
 # ===== V121 TELEGRAM REMEMBER - REFRESH PE TOKEN/CHAT NA UDE =====
 # V126 HEDGING PACK (14-Dec-2026): Iron Condor + Iron Butterfly + Bull Put / Bear Call + Position Hedge - Paper only, live chain se
 # V121: Refresh = naya session, Streamlit Cloud ka persistent_settings.json reboot pe wipe ho jata hai, isliye file se yaad nahi rehta tha.
@@ -303,6 +320,125 @@ def _v59_ss_contains(key):
     except Exception:
         return key in _V59_FALLBACK
 
+# ===== V127 HELPERS - Per-index PCR/MaxPain + Last setting remember =====
+_V127_INDEX_RANGES = {"NIFTY": (15000, 40000), "BANKNIFTY": (30000, 90000), "FINNIFTY": (15000, 40000), "MIDCPNIFTY": (8000, 25000), "SENSEX": (40000, 130000), "BANKEX": (30000, 90000)}
+_V127_ALL_SYMBOLS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX")
+def _v127_sym(symbol):
+    return str(symbol or "NIFTY").upper().strip()
+def _v127_mp_valid(symbol, mp, spot=None):
+    """Max Pain is index ka ho sakta hai ya nahi. BANKNIFTY pe 25000 = False, yahi screenshot wala bug tha."""
+    try:
+        _mp = float(mp)
+    except Exception:
+        return False
+    if _mp <= 0:
+        return False
+    _lo, _hi = _V127_INDEX_RANGES.get(_v127_sym(symbol), (1000, 200000))
+    if not (_lo < _mp < _hi):
+        return False
+    try:
+        if spot and float(spot) > 0 and abs(_mp - float(spot)) > max(3000.0, float(spot) * 0.15):
+            return False
+    except Exception:
+        pass
+    return True
+def _v127_save_pcr(symbol, pcr=None, mp=None, source=None, ce_oi=None, pe_oi=None, touch_ts=True):
+    """Per-index cache + purani global key mirror (mirror ke saath symbol tag, taaki dusra index use na kare)."""
+    _sym = _v127_sym(symbol)
+    try:
+        if pcr is not None and 0 < float(pcr) <= 10:
+            _v59_ss_set(f"_last_pcr_value_{_sym}", float(pcr)); _v59_ss_set("_last_pcr_value", float(pcr))
+        if mp is not None and _v127_mp_valid(_sym, mp):
+            _v59_ss_set(f"_last_max_pain_{_sym}", float(mp)); _v59_ss_set("_last_max_pain", float(mp))
+        if source:
+            _v59_ss_set(f"_last_pcr_source_{_sym}", str(source)); _v59_ss_set("_last_pcr_source", str(source))
+        if ce_oi is not None:
+            _v59_ss_set(f"_last_pcr_ce_oi_{_sym}", float(ce_oi)); _v59_ss_set("_last_pcr_ce_oi", float(ce_oi))
+        if pe_oi is not None:
+            _v59_ss_set(f"_last_pcr_pe_oi_{_sym}", float(pe_oi)); _v59_ss_set("_last_pcr_pe_oi", float(pe_oi))
+        _v59_ss_set("_last_pcr_symbol", _sym)
+        if touch_ts:
+            _v59_ss_set(f"_last_pcr_ts_{_sym}", time.time()); _v59_ss_set("_last_pcr_ts", time.time())
+    except Exception:
+        pass
+def _v127_read_pcr(symbol):
+    """Sirf is index ka cache. Purana bina-tag wala global cache ignore - wo kis index ka hai pata hi nahi."""
+    _sym = _v127_sym(symbol)
+    _out = {"pcr": None, "ts": 0.0, "source": "", "mp": None, "ce_oi": 0.0, "pe_oi": 0.0}
+    try:
+        _out["pcr"] = _v59_ss_get(f"_last_pcr_value_{_sym}", None)
+        _out["ts"] = float(_v59_ss_get(f"_last_pcr_ts_{_sym}", 0) or 0)
+        _out["source"] = str(_v59_ss_get(f"_last_pcr_source_{_sym}", "") or "")
+        _out["mp"] = _v59_ss_get(f"_last_max_pain_{_sym}", None)
+        _out["ce_oi"] = float(_v59_ss_get(f"_last_pcr_ce_oi_{_sym}", 0) or 0)
+        _out["pe_oi"] = float(_v59_ss_get(f"_last_pcr_pe_oi_{_sym}", 0) or 0)
+        if _out["pcr"] is None and str(_v59_ss_get("_last_pcr_symbol", "") or "").upper() == _sym:
+            _out["pcr"] = _v59_ss_get("_last_pcr_value", None)
+            _out["ts"] = float(_v59_ss_get("_last_pcr_ts", 0) or 0)
+            _out["source"] = str(_v59_ss_get("_last_pcr_source", "") or "")
+            _out["mp"] = _v59_ss_get("_last_max_pain", None)
+            _out["ce_oi"] = float(_v59_ss_get("_last_pcr_ce_oi", 0) or 0)
+            _out["pe_oi"] = float(_v59_ss_get("_last_pcr_pe_oi", 0) or 0)
+    except Exception:
+        pass
+    return _out
+def _v127_clear_pcr_ts():
+    try:
+        for _s in _V127_ALL_SYMBOLS:
+            _v59_ss_set(f"_last_pcr_ts_{_s}", 0)
+        _v59_ss_set("_last_pcr_ts", 0)
+    except Exception:
+        pass
+def _v127_qp_get(name):
+    try:
+        return str(st.query_params.get(name, "") or "").strip()
+    except Exception:
+        return ""
+def _v127_saved_choice(qp_name, persist_key, options, default):
+    """Priority: URL query (refresh pe bachta hai) > persistent file > default."""
+    _opts = list(options or [])
+    if not _opts:
+        return default
+    _v = _v127_qp_get(qp_name)
+    if _v:
+        if _v in _opts:
+            return _v
+        for _o in _opts:
+            if str(_o).upper() == _v.upper():
+                return _o
+    try:
+        _ps = _v59_ss_get("persistent_settings", {}) or {}
+        _pv = str(_ps.get(persist_key, "") or "").strip() if isinstance(_ps, dict) else ""
+    except Exception:
+        _pv = ""
+    if _pv:
+        if _pv in _opts:
+            return _pv
+        for _o in _opts:
+            if str(_o).upper() == _pv.upper():
+                return _o
+    return default if default in _opts else _opts[0]
+def _v127_remember(qp_name, value, persist_key=None):
+    """Setting URL me likho (refresh pe wahi khulega) + file backup. Same hai to kuch mat likho - slow nahi hoga."""
+    try:
+        if _v127_qp_get(qp_name) != str(value):
+            st.query_params[qp_name] = str(value)
+    except Exception:
+        pass
+    if persist_key:
+        try:
+            _ps = _v59_ss_get("persistent_settings", {}) or {}
+            if not isinstance(_ps, dict):
+                _ps = {}
+            if str(_ps.get(persist_key, "") or "") != str(value):
+                _ps[persist_key] = value
+                _v59_ss_set("persistent_settings", _ps)
+                if "save_persistent_settings" in globals():
+                    save_persistent_settings({persist_key: value})
+        except Exception:
+            pass
+# ===== END V127 HELPERS =====
+
 # ===== V81 POLISH - 18 Nov 2026 - Bad message format ki aakhri jad khatam =====
 # Polished pattern jo Hello wale example me sikhaya tha, wahi yahan pure app pe lagaya:
 # (1) Button handler me kabhi st.success + st.rerun ek saath mat karo - message queue udd jati hai, Streamlit "Bad message format" bolta hai.
@@ -439,8 +575,10 @@ def _v62_pure_spot(symbol):
     # Sirf Stooq, 1.2s timeout, koi session_state nahi, koi cache nahi - thread-safe
     try:
         # V78: Stooq ko "^nsei" nahi, "nsei" chahiye. "%5Ensei" bhejne se Stooq khaali deta tha, isliye Nifty stale/galat aata tha.
-        _m = {"NIFTY": "nsei", "BANKNIFTY": "nsebank", "FINNIFTY": "nsebank", "SENSEX": "bse", "INDIA_VIX": "indiavix"}
-        _sq = _m.get(str(symbol).upper(), "nsei")
+        _m = {"NIFTY": "nsei", "BANKNIFTY": "nsebank", "SENSEX": "bse", "INDIA_VIX": "indiavix"}  # V127: FINNIFTY pe BankNifty spot aata tha, hataya
+        _sq = _m.get(str(symbol).upper())
+        if not _sq:
+            return None  # V127: is index ka Stooq symbol nahi hai to NIFTY ka spot mat do
         _r = requests.get(f"https://stooq.com/q/l/?s={_sq}&f=sd2t2ohlcv&h&e=csv", timeout=1.2, headers={"User-Agent": "Mozilla/5.0"})
         if _r.status_code == 200 and "," in _r.text:
             _lines = _r.text.strip().split("\n")
@@ -509,12 +647,17 @@ def _v58_spot_fast(symbol):
         if ck in _spot_cache_v19:
             _v, _ts = _spot_cache_v19[ck]
             if time.time() - _ts < 10 and _v:
+                try: _v59_ss_set(f"_v104_last_spot_ts_{symbol}", float(_ts))  # V127: spot ka asli time, feed status isi se LIVE/STALE bolega
+                except Exception: pass
                 return float(_v)
     except Exception:
         pass
     try:
-        _m = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "FINNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix"}
-        _sq = _m.get(str(symbol).upper(), "%5Ensei")
+        _m = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix"}  # V127: FINNIFTY=BankNifty spot wala bug hataya
+        _sq = _m.get(str(symbol).upper())
+        if not _sq:
+            _last127 = _v59_ss_get(f"_v58_last_spot_{symbol}")
+            return float(_last127) if _last127 else None  # V127: MIDCP/BANKEX/FINNIFTY pe NIFTY spot mat do
         _r = requests.get(f"https://stooq.com/q/l/?s={_sq}&f=sd2t2ohlcv&h&e=csv", timeout=3, headers={"User-Agent": "Mozilla/5.0"})
         if _r.status_code == 200 and "," in _r.text:
             _lines = _r.text.strip().split("\n")
@@ -527,6 +670,7 @@ def _v58_spot_fast(symbol):
                         pass
                     try:
                         _v59_ss_set(f"_v58_last_spot_{symbol}", _val)
+                        _v59_ss_set(f"_v104_last_spot_ts_{symbol}", time.time()); _v59_ss_set(f"_v104_last_spot_src_{symbol}", "Stooq Live")  # V127: pehle ye time save hi nahi hota tha, isliye BANKNIFTY spot hamesha STALE dikhta tha
                     except Exception:
                         pass
                     return float(_val)
@@ -7296,7 +7440,7 @@ def _v109_clear_section(section="pcr"):
                 _cc109 = _v59_ss_get("_v58_chain_cache", {})
                 if isinstance(_cc109, dict): _cc109.clear(); _v59_ss_set("_v58_chain_cache", {})
             except Exception: pass
-            try: _v59_ss_set("_last_pcr_ts", 0)
+            try: _v127_clear_pcr_ts()  # V127: sab index ka PCR ts saaf, sirf global nahi
             except Exception: pass
         if _s109 in ("gift", "ticker"):
             try: _v59_ss_set("_v109_gift_cache", {"price": None, "ts": 0})
@@ -7489,6 +7633,12 @@ def _v106_pcr_quantsapp(symbol="NIFTY"):
             _mmp106 = _re106.search(r"Max pain[^0-9]*([0-9]{2},[0-9]{3}|[0-9]{5,6})", _html106)
             if _mmp106: _mp106 = float(str(_mmp106.group(1)).replace(",", ""))
         except Exception: pass
+        # V127: Max Pain is index ki range me nahi hai to fek do (BANKNIFTY page pe 25,000 aaye to wo NIFTY ka hai)
+        try:
+            if _mp106 and not _v127_mp_valid(_sym, _mp106):
+                _mp106 = None
+        except Exception:
+            pass
         # Expiry + Time parse - "1 Dec 2026 expiry" + "As of 26 Nov 2026, 13:11 IST"
         _exp106 = ""; _time106 = ""
         try:
@@ -7566,7 +7716,7 @@ def _v105_clear_all_caches():
         try: _v59_ss_set("_v58_vix_cache", (None, 0))
         except Exception: pass
         # PCR - time ko 0 karo taaki agla fetch force ho, value ko mat mito, history rakho
-        try: _v59_ss_set("_last_pcr_ts", 0)
+        try: _v127_clear_pcr_ts()  # V127: sab index ka PCR ts saaf
         except Exception: pass
         # Refresh attempt time - taaki bar ko pata chale kab dabaya tha
         try: _v59_ss_set("_v105_last_refresh_attempt", time.time()); _v59_ss_set("_v105_last_refresh_time_str", datetime.now(IST).strftime("%H:%M:%S"))
@@ -7611,8 +7761,10 @@ def _v104_spot_live(symbol="NIFTY", force=False):
             except Exception: pass
         # 1. Stooq - timeout 1.5s se badha ke 3s, mobile / Cloud latency ke liye
         try:
-            _m104 = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "FINNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix"}
-            _sq104 = _m104.get(str(symbol).upper(), "%5Ensei")
+            _m104 = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix"}  # V127
+            _sq104 = _m104.get(str(symbol).upper())
+            if not _sq104:
+                raise ValueError("V127 no stooq symbol for this index")
             _r104 = requests.get(f"https://stooq.com/q/l/?s={_sq104}&f=sd2t2ohlcv&h&e=csv", timeout=3, headers={"User-Agent": "Mozilla/5.0"})
             if _r104.status_code == 200 and "," in _r104.text:
                 _lines104 = _r104.text.strip().split("\n")
@@ -7628,7 +7780,11 @@ def _v104_spot_live(symbol="NIFTY", force=False):
         except Exception: pass
         # 2. Yahoo query2 - Cloud pe query1 403 deta hai, query2 aksar chal jata hai
         try:
-            _sp104, _, _, _ = _v64_yahoo_one("^NSEI" if str(symbol).upper()=="NIFTY" else "^NSEBANK")
+            _ym104 = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "FINNIFTY": "NIFTY_FIN_SERVICE.NS", "SENSEX": "^BSESN", "BANKEX": "^BSEBANK", "INDIA_VIX": "^INDIAVIX"}  # V127: pehle NIFTY nahi to sab pe BankNifty spot aata tha
+            _ys104 = _ym104.get(str(symbol).upper())
+            if not _ys104:
+                raise ValueError("V127 no yahoo symbol for this index")
+            _sp104, _, _, _ = _v64_yahoo_one(_ys104)
             if _sp104 and float(_sp104) > 0:
                 _ts104b = time.time()
                 try:
@@ -7687,9 +7843,9 @@ def _v104_feed_status_label(age_sec, is_live):
 # - LIMIT (jhooth nahi): Agar teeno proxy + NSE Cloud IP pe block hain to PCR LIVE nahi aayega, chahe kitna bhi try karo. Tab sahi kaam yehi hai ki STALE likh ke dikhao, 1.05 ko LIVE bol ke trade mat karao.
 #   Isliye PCR STALE ho to uspe based signal (V101 Trap Check ka OI/PCR gate) ko neutral rakha hai, PCR pe veto nahi lagaya.
 # =====================================================================
-def _v103_pcr_history_push(pcr_val, source_tag):
+def _v103_pcr_history_push(pcr_val, source_tag, symbol="NIFTY"):  # V127: history bhi per-index
     try:
-        _hist = _v59_ss_get('_v103_pcr_history', [])
+        _hist = _v59_ss_get(f'_v103_pcr_history_{_v127_sym(symbol)}', [])
         if not isinstance(_hist, list): _hist = []
         _now = datetime.now(IST).strftime("%H:%M")
         # Same value lagatar push mat karo, sirf tab jab badla ya 5 min ho gaye
@@ -7698,76 +7854,71 @@ def _v103_pcr_history_push(pcr_val, source_tag):
             return _hist
         _hist.append({"pcr": float(pcr_val), "time": _now, "source": str(source_tag)[:20], "ts": time.time()})
         _hist = _hist[-5:]
-        _v59_ss_set('_v103_pcr_history', _hist)
+        _v59_ss_set(f'_v103_pcr_history_{_v127_sym(symbol)}', _hist); _v59_ss_set('_v103_pcr_history', _hist)
         return _hist
     except Exception:
         return []
 
 def _v103_get_pcr_multi(symbol, expiry, force=False):
-    """Multi-source PCR: force=True pe full get_chain (3 proxy), nahi to fast path. Returns (pcr, is_live, source, ce_oi, pe_oi, age_min)"""
+    """V127: Multi-source PCR, cache PER-INDEX. Pehle ek hi cache tha, NIFTY ka PCR BANKNIFTY pe LIVE dikhta tha.
+    Returns (pcr, is_live, source, ce_oi, pe_oi, age_min)"""
+    _sym = _v127_sym(symbol)
+    _c127 = _v127_read_pcr(_sym)
     try:
-        _cached = float(_v59_ss_get('_last_pcr_value', 1.05) or 1.05)
+        _cached = float(_c127.get("pcr")) if _c127.get("pcr") else 1.05
     except Exception:
         _cached = 1.05
-    try:
-        _cached_ts = float(_v59_ss_get('_last_pcr_ts', 0) or 0)
-    except Exception:
-        _cached_ts = 0
-    _age_min = (time.time() - _cached_ts)/60.0 if _cached_ts else 999.0
-    # Force nahi hai aur cache 5 min se fresh hai to wahi use karo - har ticker pe chain mat maaro
-    if not force and _cached_ts and _age_min < 5:
-        try:
-            _ce = float(_v59_ss_get('_last_pcr_ce_oi', 0) or 0); _pe = float(_v59_ss_get('_last_pcr_pe_oi', 0) or 0)
-            _src = str(_v59_ss_get('_last_pcr_source', 'CACHED') or 'CACHED')
-        except Exception:
-            _ce, _pe, _src = 0, 0, 'CACHED'
-        return float(_cached), True, _src, _ce, _pe, float(_age_min)
+    _cached_ts = float(_c127.get("ts") or 0)
+    _age_min = (time.time() - _cached_ts) / 60.0 if _cached_ts else 999.0
+    # Force nahi hai aur ISI index ka cache 5 min se fresh hai to wahi use karo
+    if not force and _cached_ts and _age_min < 5 and _c127.get("pcr"):
+        return float(_cached), True, str(_c127.get("source") or "CACHED"), float(_c127.get("ce_oi") or 0), float(_c127.get("pe_oi") or 0), float(_age_min)
     # Force ya stale hai to full chain try karo - get_chain khud 3 proxy try karta hai
     try:
         _chain_full, _ = get_chain(symbol, expiry)
         if _chain_full is not None and hasattr(_chain_full, 'empty') and not _chain_full.empty:
             _pcr_calc = calculate_pcr(_chain_full)
             if _pcr_calc and 0 < float(_pcr_calc) <= 10:
+                _ce_oi = 0.0; _pe_oi = 0.0; _mp_full = None
                 try:
                     _work = _chain_full.copy()
-                    _oi_col = None; _type_col = None
+                    _oi_col = None; _type_col = None; _strike_col = None
                     for _c in list(_work.columns):
                         if str(_c).lower() in ("openinterest", "open_interest", "oi"): _oi_col = _c
                         if str(_c).lower() in ("option_type", "optiontype", "type"): _type_col = _c
-                    _ce_oi = 0; _pe_oi = 0
+                        if str(_c).lower() in ("strikeprice", "strike", "strike_price"): _strike_col = _c
                     if _oi_col and _type_col:
                         _work["_oi_n"] = __import__("pandas").to_numeric(_work[_oi_col], errors="coerce").fillna(0)
                         _work["_t_n"] = _work[_type_col].map(normalize_option_type)
-                        _ce_oi = float(_work.loc[_work["_t_n"]=="CE", "_oi_n"].sum()); _pe_oi = float(_work.loc[_work["_t_n"]=="PE", "_oi_n"].sum())
-                    _src_tag = "LIVE Full Chain (3 Proxy)"
-                    try:
-                        _v59_ss_set('_last_pcr_value', float(_pcr_calc)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', _src_tag)
-                        _v59_ss_set('_last_pcr_ce_oi', float(_ce_oi)); _v59_ss_set('_last_pcr_pe_oi', float(_pe_oi))
-                    except Exception: pass
-                    _v103_pcr_history_push(float(_pcr_calc), _src_tag)
-                    return float(_pcr_calc), True, _src_tag, float(_ce_oi), float(_pe_oi), 0.0
-                except Exception: pass
-    except Exception: pass
-    # V106: NSE chain fail hua to Quantsapp try karo - NSE API nahi chahiye, isliye Cloud block me bhi chalega
+                        _ce_oi = float(_work.loc[_work["_t_n"] == "CE", "_oi_n"].sum()); _pe_oi = float(_work.loc[_work["_t_n"] == "PE", "_oi_n"].sum())
+                        # V127: Full chain se Max Pain bhi nikalo (pehle REFRESH PCR pe Max Pain update hi nahi hota tha)
+                        if _strike_col:
+                            _grp127 = _work.groupby(_work[_strike_col])["_oi_n"].sum()
+                            if len(_grp127) > 0:
+                                _mp_cand = float(_grp127.idxmax())
+                                if _v127_mp_valid(_sym, _mp_cand):
+                                    _mp_full = _mp_cand
+                except Exception:
+                    pass
+                _src_tag = "LIVE Full Chain (3 Proxy)"
+                _v127_save_pcr(_sym, pcr=float(_pcr_calc), mp=_mp_full, source=_src_tag, ce_oi=_ce_oi, pe_oi=_pe_oi)
+                _v103_pcr_history_push(float(_pcr_calc), _src_tag, _sym)
+                return float(_pcr_calc), True, _src_tag, float(_ce_oi), float(_pe_oi), 0.0
+    except Exception:
+        pass
+    # NSE chain fail hua to Quantsapp try karo - isi index ke page se
     try:
         _q_pcr106, _q_mp106, _q_exp106, _q_time106, _q_src106 = _v106_pcr_quantsapp(symbol)
         if _q_pcr106 and 0 < float(_q_pcr106) <= 10:
-            try:
-                _v59_ss_set('_last_pcr_value', float(_q_pcr106)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', f'LIVE Quantsapp ({_q_exp106}) - {_q_src106}')
-                if _q_mp106: _v59_ss_set('_last_max_pain', float(_q_mp106))
-                # CE/PE OI Quantsapp se nahi milta, isliye 0 hi rahega, par PCR LIVE hai - yehi main hai
-            except Exception: pass
-            _v103_pcr_history_push(float(_q_pcr106), f'Quantsapp {_q_exp106}')
+            _v127_save_pcr(_sym, pcr=float(_q_pcr106), mp=(float(_q_mp106) if _q_mp106 and _v127_mp_valid(_sym, _q_mp106) else None), source=f'LIVE Quantsapp ({_q_exp106}) - {_q_src106}')
+            _v103_pcr_history_push(float(_q_pcr106), f'Quantsapp {_q_exp106}', _sym)
             try: _v105_record_pcr_attempt(True, float(_q_pcr106), f'Quantsapp {_q_exp106}')
             except Exception: pass
             return float(_q_pcr106), True, f'LIVE Quantsapp ({_q_exp106})', 0.0, 0.0, 0.0
-    except Exception: pass
-    # Fail hua to cached wapas, par LIVE mat bolo
-    try:
-        _ce2 = float(_v59_ss_get('_last_pcr_ce_oi', 0) or 0); _pe2 = float(_v59_ss_get('_last_pcr_pe_oi', 0) or 0)
     except Exception:
-        _ce2, _pe2 = 0, 0
-    return float(_cached), False, "STALE - Chain nahi aaya (3 Proxy fail)", float(_ce2), float(_pe2), float(_age_min)
+        pass
+    # Fail hua to ISI index ka cached wapas, par LIVE mat bolo. Dusre index ka PCR kabhi nahi.
+    return float(_cached), False, "STALE - Chain nahi aaya (3 Proxy fail)", float(_c127.get("ce_oi") or 0), float(_c127.get("pe_oi") or 0), float(_age_min)
 
 # =====================================================================
 # V102 AUTO-REFRESH - 26 Nov 2026 - Bhai ne sahi pakda: Auto-refresh system tha hi nahi
@@ -9490,48 +9641,52 @@ def _v93_get_vix_live():
         pass
     return 13.5, "STALE 13.5 - VIX Feed Offline"
 def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
-    """V95: PCR 1.05 aur Max Pain 25000 isliye atke the kyunki ticker sirf CACHED value padhta tha, chain kabhi fetch hi nahi karta tha. SCAN dabaye bina PCR kabhi nahi aayega - yehi jad thi.
-    Ab ticker me hi FAST chain (max 2.5s) try karenge. Chain mil gaya to PCR + Max Pain asli, nahi mila to CACHED + STALE label, 1.05/25000 ko LIVE nahi bolenge."""
-    _pcr, _pcr_live, _mp, _mp_live, _gex = 1.05, False, None, False, 0.0
+    """V127: PCR/MaxPain PER-INDEX. Screenshot wala bug yahi tha:
+    BANKNIFTY pe Max Pain 25,000 kyunki (1) valid range 20000-35000 thi, BankNifty ka ~59,000
+    reject ho jata tha, (2) cache ek hi tha, NIFTY ka number BankNifty pe aata tha,
+    (3) spot na mile to fallback hardcode 25000 tha.
+    Ab: range per-index + spot check, cache per-index, Max Pain na aaye to 0 (card pe — + STALE)."""
+    _sym = _v127_sym(selected_underlying)
+    _pcr, _pcr_live, _mp, _mp_live = 1.05, False, None, False
+    _c127 = _v127_read_pcr(_sym)
     try:
-        _cached_pcr = float(_v59_ss_get('_last_pcr_value', 1.05) or 1.05)
+        _cached_pcr = float(_c127.get("pcr")) if _c127.get("pcr") else 1.05
     except Exception:
         _cached_pcr = 1.05
     try:
-        _cached_mp = _v59_ss_get('_last_max_pain', None)
-        _cached_mp = float(_cached_mp) if _cached_mp else None
+        _cached_mp = float(_c127.get("mp")) if _c127.get("mp") else None
     except Exception:
         _cached_mp = None
     try:
-        _cached_gex = float(_v59_ss_get('_last_net_gex_cr', 0.0) or 0.0)
+        _cached_gex = float(_v59_ss_get(f'_last_net_gex_cr_{_sym}', 0.0) or 0.0)
     except Exception:
         _cached_gex = 0.0
-    # V105 FAST PATH: PCR 60s me fetch hua hai aur REFRESH nahi dabaya hai to chain dobara mat maaro - ticker 8s se 0s pe aayega, page fast khulega.
-    try:
-        _pcr_ts105 = float(_v59_ss_get('_last_pcr_ts', 0) or 0)
-        _pcr_age105 = time.time() - _pcr_ts105 if _pcr_ts105 else 9999.0
-        _is_forced105 = bool(_v59_ss_get('_v103_force_pcr', False))
-        if (not _is_forced105) and _pcr_age105 < 60 and _cached_pcr and 0 < float(_cached_pcr) <= 10:
-            try:
-                _mp_c105 = float(_v59_ss_get('_last_max_pain', 0) or 0)
-                _gex_c105 = float(_v59_ss_get('_last_net_gex_cr', 0.0) or 0.0)
-                _mp_out105 = _mp_c105 if _mp_c105 and abs(_mp_c105 - float(spot or 0)) < 2000 else (float(round(float(spot)/50.0)*50.0) if spot else 25000.0)
-                return float(_cached_pcr), True, float(_mp_out105), True, float(_gex_c105)
-            except Exception: pass
-    except Exception: pass
-    # V103 FORCE: REFRESH PCR button daba hai to fast chain skip karke full chain (3 proxy) try karo, warna ticker 8s pe hi atka rahega
-    try:
-        if _v59_ss_get('_v103_force_pcr', False):
+    _pcr_ts127 = float(_c127.get("ts") or 0)
+    _pcr_age127 = time.time() - _pcr_ts127 if _pcr_ts127 else 9999.0
+    _is_forced127 = bool(_v59_ss_get('_v103_force_pcr', False))
+    # FAST PATH: ISI index ka PCR 60s fresh + Max Pain isi index ka valid hai tabhi cache se return.
+    # Max Pain galat/missing hai to cache pe mat ruko, neeche fetch karo - yahi 25,000 atka rehta tha.
+    if (not _is_forced127) and _pcr_age127 < 60 and _c127.get("pcr") and _v127_mp_valid(_sym, _cached_mp, spot):
+        return float(_cached_pcr), True, float(_cached_mp), True, float(_cached_gex)
+    # FORCE: REFRESH PCR button daba hai to full chain (3 proxy) try karo
+    if _is_forced127:
+        try:
             _v59_ss_set('_v103_force_pcr', False)
             _f_pcr, _f_live, _f_src, _f_ce, _f_pe, _f_age = _v103_get_pcr_multi(selected_underlying, current_expiry, force=True)
             try: _v105_record_pcr_attempt(_f_live, _f_pcr, _f_src)
             except Exception: pass
             if _f_live:
                 _pcr, _pcr_live = float(_f_pcr), True
-                # Max Pain ke liye fast chain abhi bhi chahiye, neeche wala fast chain chalega, PCR wapas overwrite mat karna
-                try: _v59_ss_set('_v103_forced_pcr', float(_f_pcr))
+                try: _v59_ss_set(f'_v103_forced_pcr_{_sym}', float(_f_pcr))
                 except Exception: pass
-    except Exception: pass
+                # Full chain/Quantsapp ne Max Pain save kiya hoga to wahi lo
+                try:
+                    _mp_after_force = _v127_read_pcr(_sym).get("mp")
+                    if _v127_mp_valid(_sym, _mp_after_force, spot):
+                        _mp, _mp_live = float(_mp_after_force), True
+                except Exception: pass
+        except Exception:
+            pass
     # FAST chain - sirf ek baar, timeout chhota, ticker ko slow nahi karega
     try:
         _chain = None
@@ -9540,89 +9695,77 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
         except Exception:
             _chain = None
         if _chain is not None and hasattr(_chain, 'empty') and not _chain.empty:
+            _pcr_calc = None; _mp_val = None; _ce_oi127 = None; _pe_oi127 = None
             try:
                 _pcr_calc = calculate_pcr(_chain)
-                if _pcr_calc and 0 < float(_pcr_calc) <= 10:
-                    _pcr, _pcr_live = float(_pcr_calc), True
-                    try:
-                        _v59_ss_set('_last_pcr_value', float(_pcr)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', 'LIVE Fast Chain (2 Proxy)')
-                        # CE/PE OI bhi save karo, taaki card pe dikhe ki OI badla ya nahi
-                        try:
-                            _w103 = _chain.copy(); _oi_c103 = None; _ty_c103 = None
-                            for _cc in list(_w103.columns):
-                                if str(_cc).lower() in ("openinterest", "open_interest", "oi"): _oi_c103 = _cc
-                                if str(_cc).lower() in ("option_type", "optiontype", "type"): _ty_c103 = _cc
-                            if _oi_c103 and _ty_c103:
-                                _w103["_oi_n103"] = __import__("pandas").to_numeric(_w103[_oi_c103], errors="coerce").fillna(0)
-                                _w103["_t_n103"] = _w103[_ty_c103].map(normalize_option_type)
-                                _v59_ss_set('_last_pcr_ce_oi', float(_w103.loc[_w103["_t_n103"]=="CE", "_oi_n103"].sum())); _v59_ss_set('_last_pcr_pe_oi', float(_w103.loc[_w103["_t_n103"]=="PE", "_oi_n103"].sum()))
-                        except Exception: pass
-                    except Exception:
-                        pass
-                    _v103_pcr_history_push(float(_pcr), 'LIVE Fast Chain')
+                if not (_pcr_calc and 0 < float(_pcr_calc) <= 10):
+                    _pcr_calc = None
             except Exception:
-                pass
+                _pcr_calc = None
             try:
-                # V94 FIX: _v58_chain_fast ka DataFrame shape: strikePrice | option_type (CE/PE) | openInterest
-                # V93 me 'strike' + CE_OI/PE_OI dhoondh raha tha, jo is DataFrame me hai hi nahi, isliye Max Pain kabhi LIVE nahi hota tha.
-                # Sahi: strikePrice pe group karke openInterest sum karo, sabse zyada total OI wala strike = Max Pain.
-                _strike_col = None
+                _strike_col = None; _oi_col = None; _ty_col = None
                 for _c in list(_chain.columns):
-                    if str(_c).lower() in ("strikeprice", "strike", "strike_price"):
-                        _strike_col = _c; break
-                _oi_col = None
-                for _c in list(_chain.columns):
-                    if str(_c).lower() in ("openinterest", "open_interest", "oi"):
-                        _oi_col = _c; break
+                    if str(_c).lower() in ("strikeprice", "strike", "strike_price"): _strike_col = _c
+                    if str(_c).lower() in ("openinterest", "open_interest", "oi"): _oi_col = _c
+                    if str(_c).lower() in ("option_type", "optiontype", "type"): _ty_col = _c
                 if _strike_col and _oi_col:
                     _tmp = _chain.copy()
                     _tmp["_oi_num"] = __import__("pandas").to_numeric(_tmp[_oi_col], errors="coerce").fillna(0)
                     _grp = _tmp.groupby(_tmp[_strike_col])["_oi_num"].sum()
                     if len(_grp) > 0:
-                        _mp_val = float(_grp.idxmax())
-                        if 20000 < _mp_val < 35000:
-                            _mp, _mp_live = _mp_val, True
-                            try:
-                                _v59_ss_set('_last_max_pain', float(_mp))
-                            except Exception:
-                                pass
+                        _mp_cand = float(_grp.idxmax())
+                        # V127: 20000-35000 wali NIFTY range hatayi - ab per-index range + spot check
+                        if _v127_mp_valid(_sym, _mp_cand, spot):
+                            _mp_val = _mp_cand
+                    if _ty_col:
+                        _tmp["_t_num"] = _tmp[_ty_col].map(normalize_option_type)
+                        _ce_oi127 = float(_tmp.loc[_tmp["_t_num"] == "CE", "_oi_num"].sum())
+                        _pe_oi127 = float(_tmp.loc[_tmp["_t_num"] == "PE", "_oi_num"].sum())
             except Exception:
                 pass
+            if _pcr_calc:
+                _pcr, _pcr_live = float(_pcr_calc), True
+                _v127_save_pcr(_sym, pcr=float(_pcr), mp=_mp_val, source='LIVE Fast Chain (2 Proxy)', ce_oi=_ce_oi127, pe_oi=_pe_oi127)
+                _v103_pcr_history_push(float(_pcr), 'LIVE Fast Chain', _sym)
+            if _mp_val:
+                _mp, _mp_live = float(_mp_val), True
+                if not _pcr_calc:
+                    _v127_save_pcr(_sym, mp=float(_mp_val), touch_ts=False)
     except Exception:
         pass
     try:
-        _forced103 = _v59_ss_get('_v103_forced_pcr', None)
-        if _forced103 and 0 < float(_forced103) <= 10:
-            _pcr, _pcr_live = float(_forced103), True
-            try: _v59_ss_set('_v103_forced_pcr', None)
+        _forced127 = _v59_ss_get(f'_v103_forced_pcr_{_sym}', None)
+        if _forced127 and 0 < float(_forced127) <= 10:
+            _pcr, _pcr_live = float(_forced127), True
+            try: _v59_ss_set(f'_v103_forced_pcr_{_sym}', None)
             except Exception: pass
-    except Exception: pass
-    # V106: Fast chain fail hua to Quantsapp try karo - PCR ke liye chain ka wait mat karo, Quantsapp se hi LIVE PCR le aao
-    if not _pcr_live:
+    except Exception:
+        pass
+    # Quantsapp: PCR live nahi hai YA Max Pain abhi bhi nahi mila - isi index ke page se lao
+    if (not _pcr_live) or (_mp is None):
         try:
             _q2_pcr, _q2_mp, _q2_exp, _q2_time, _q2_src = _v106_pcr_quantsapp(selected_underlying)
-            if _q2_pcr and 0 < float(_q2_pcr) <= 10:
+            _q2_mp_ok = bool(_q2_mp and _v127_mp_valid(_sym, _q2_mp, spot))
+            if _q2_pcr and 0 < float(_q2_pcr) <= 10 and not _pcr_live:
                 _pcr, _pcr_live = float(_q2_pcr), True
-                try:
-                    _v59_ss_set('_last_pcr_value', float(_q2_pcr)); _v59_ss_set('_last_pcr_ts', time.time()); _v59_ss_set('_last_pcr_source', f'LIVE Quantsapp ({_q2_exp})')
-                    if _q2_mp: _v59_ss_set('_last_max_pain', float(_q2_mp))
-                except Exception: pass
-                _v103_pcr_history_push(float(_q2_pcr), f'Quantsapp {_q2_exp}')
-                # Max Pain bhi Quantsapp se aa gaya hai to wahi use karo
-                try:
-                    if _q2_mp and 20000 < float(_q2_mp) < 35000: _mp, _mp_live = float(_q2_mp), True
-                except Exception: pass
-        except Exception: pass
+                _v127_save_pcr(_sym, pcr=float(_q2_pcr), mp=(float(_q2_mp) if _q2_mp_ok else None), source=f'LIVE Quantsapp ({_q2_exp})')
+                _v103_pcr_history_push(float(_q2_pcr), f'Quantsapp {_q2_exp}', _sym)
+                if _q2_mp_ok:
+                    _mp, _mp_live = float(_q2_mp), True
+            elif _q2_mp_ok and _mp is None:
+                # Chain PCR live hai, sirf Max Pain Quantsapp se liya - label me saaf likho
+                _mp, _mp_live = float(_q2_mp), True
+                _v127_save_pcr(_sym, mp=float(_q2_mp), source=f'LIVE Chain PCR + Quantsapp MaxPain ({_q2_exp})', touch_ts=False)
+        except Exception:
+            pass
     if not _pcr_live:
         _pcr = _cached_pcr
     if _mp is None:
-        if _cached_mp and spot and abs(float(_cached_mp) - float(spot)) < 2000:
-            _mp = float(_cached_mp)
-        elif spot:
-            _mp = float(round(float(spot) / 50.0) * 50.0)
+        if _v127_mp_valid(_sym, _cached_mp, spot):
+            _mp, _mp_live = float(_cached_mp), False  # cached hai, LIVE mat bolo
         else:
-            _mp = 25000.0
-    return float(_pcr), bool(_pcr_live), float(_mp), bool(_mp_live), float(_cached_gex)
+            _mp, _mp_live = 0.0, False  # V127: fake 25000 / round(spot) kabhi nahi, card pe — dikhega
+    return float(_pcr), bool(_pcr_live), float(_mp or 0.0), bool(_mp_live), float(_cached_gex)
 
 def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
     # Body wahi V88 wala hai - sirf FAST + CACHED data. Bhari chain/FII SCAN pe aayega, yahan nahi.
@@ -9635,6 +9778,16 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
             _single_src92 = _src92
         else:
             spot = _v58_spot_fast(selected_underlying)
+            try:
+                _sp_ts127 = float(_v59_ss_get(f"_v104_last_spot_ts_{selected_underlying}", 0) or 0)
+                if spot and _sp_ts127 and (time.time() - _sp_ts127) < 90:
+                    _single_src92 = "LIVE Stooq"
+                    _time92 = datetime.fromtimestamp(_sp_ts127, IST).strftime("%H:%M:%S")
+                elif spot:
+                    _single_src92 = "STALE Last Cached"
+                    _time92 = datetime.fromtimestamp(_sp_ts127, IST).strftime("%H:%M:%S") if _sp_ts127 else datetime.now(IST).strftime("%H:%M:%S")
+            except Exception:
+                pass
             if not spot or float(spot) <= 0:
                 try:
                     spot = _v59_ss_get(f"_v58_last_spot_{selected_underlying}")
@@ -9651,9 +9804,9 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
     try:
         pcr, _pcr_live93, max_pain_val, _mp_live93, _net_gex = _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot)
     except Exception:
-        pcr, _pcr_live93, max_pain_val, _mp_live93 = 1.05, False, (float(spot) if spot else 25000.0), False
+        pcr, _pcr_live93, max_pain_val, _mp_live93 = 1.05, False, 0.0, False  # V127: fake 25000 kabhi nahi
         try:
-            _net_gex = float(_v59_ss_get('_last_net_gex_cr', 0.0) or 0.0)
+            _net_gex = float(_v59_ss_get(f'_last_net_gex_cr_{_v127_sym(selected_underlying)}', 0.0) or 0.0)
         except Exception:
             _net_gex = 0.0
     try:
@@ -9706,10 +9859,11 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
     with s3:
         # V103: PCR card ab jhooth nahi bolega - LIVE hai to LIVE, STALE hai to STALE + kitne min se same hai + CE/PE OI + history
         try:
-            _pcr_ts103 = float(_v59_ss_get('_last_pcr_ts', 0) or 0); _pcr_age103 = (time.time() - _pcr_ts103)/60.0 if _pcr_ts103 else 999.0
-            _pcr_ce103 = float(_v59_ss_get('_last_pcr_ce_oi', 0) or 0); _pcr_pe103 = float(_v59_ss_get('_last_pcr_pe_oi', 0) or 0)
-            _pcr_src103 = str(_v59_ss_get('_last_pcr_source', '') or '')
-            _pcr_hist103 = _v59_ss_get('_v103_pcr_history', []) or []
+            _c_ticker127 = _v127_read_pcr(selected_underlying)  # V127: sirf isi index ka PCR/source/history
+            _pcr_ts103 = float(_c_ticker127.get("ts") or 0); _pcr_age103 = (time.time() - _pcr_ts103)/60.0 if _pcr_ts103 else 999.0
+            _pcr_ce103 = float(_c_ticker127.get("ce_oi") or 0); _pcr_pe103 = float(_c_ticker127.get("pe_oi") or 0)
+            _pcr_src103 = str(_c_ticker127.get("source") or '')
+            _pcr_hist103 = _v59_ss_get(f'_v103_pcr_history_{_v127_sym(selected_underlying)}', []) or []
         except Exception:
             _pcr_age103, _pcr_ce103, _pcr_pe103, _pcr_src103, _pcr_hist103 = 999.0, 0, 0, '', []
         if _pcr_live93:
@@ -9721,7 +9875,7 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
                 _pcr_label93 = f"Data: {_now_str} | [V106] LIVE Chain | {_pcr_src103} | Age: {_pcr_age103:.0f} min | CE OI: {_pcr_ce103:,.0f} | PE OI: {_pcr_pe103:,.0f}"
         else:
             _pcr_label93 = f"Data: {_now_str} | [V106] STALE - Chain + Quantsapp dono fail - 1.05 ko LIVE mat samjho | Age: {_pcr_age103:.0f} min se same | CE OI: {_pcr_ce103:,.0f} | PE OI: {_pcr_pe103:,.0f}"
-        _v88_live_card("Put-Call Ratio (PCR)", fmt(float(pcr), 2), float(pcr), "pcr", _pcr_label93)
+        _v88_live_card(f"Put-Call Ratio (PCR) - {selected_underlying}", fmt(float(pcr), 2), float(pcr), f"pcr_{selected_underlying}", _pcr_label93)  # V127: card pe index ka naam + arrow base per-index
         # V111 PCR ACTION LADDER - 0.71 pe kya karna hai, yehi likha aayega
         try:
             _pcr_col111, _pcr_lab111, _pcr_act111 = _v111_pcr_action(float(pcr or 0))
@@ -9772,27 +9926,34 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
             try: _v59_ss_set('_v105_pcr_last_attempt', {"time": time.time(), "time_str": datetime.now(IST).strftime("%H:%M:%S"), "success": False, "pcr": float(pcr or 1.05), "src": "Trying 3 sources..."})
             except Exception: pass
     with s4:
-        # V107: PCR LIVE Quantsapp hai to Max Pain bhi LIVE Quantsapp hai, STALE nahi bolega. Value Quantsapp se aayi hai, round(spot) se nahi.
-        _is_q107 = "Quantsapp" in str(_pcr_src103)
-        if _is_q107:
-            _mp_label93 = f"Data: {_data_time92} | [V107] LIVE Quantsapp | Max Pain Quantsapp se hai, Chain STALE bhi ho to bhi chalega | GEX: {_net_gex:+,.0f} Cr"
+        # V127: Max Pain isi index ka valid hai tabhi number dikhao. Nahi aaya to — + STALE, fake 25,000 kabhi nahi.
+        _mp_ok127 = bool(max_pain_val and _v127_mp_valid(selected_underlying, max_pain_val, spot))
+        if not _mp_ok127:
+            _mp_label93 = f"Data: {_data_time92} | [V127] STALE - {selected_underlying} ka Max Pain nahi aaya, fake number nahi dikhayenge | REFRESH PCR dabao | GEX: {_net_gex:+,.0f} Cr"
+            _v88_live_card(f"Max Pain Gravity - {selected_underlying}", "—", 0.0, f"max_pain_{selected_underlying}", _mp_label93)
         else:
-            _mp_label93 = f"Data: {_data_time92} | [V104] {'LIVE Chain' if _mp_live93 else 'STALE - SCAN dabao'} | GEX: {_net_gex:+,.0f} Cr"
-        _v88_live_card("Max Pain Gravity", f"{max_pain_val:,.0f}", float(max_pain_val), "max_pain", _mp_label93)
+            _is_q107 = "Quantsapp" in str(_pcr_src103)
+            if _is_q107 and _mp_live93:
+                _mp_label93 = f"Data: {_data_time92} | [V127] LIVE Quantsapp ({selected_underlying}) | GEX: {_net_gex:+,.0f} Cr"
+            elif _mp_live93:
+                _mp_label93 = f"Data: {_data_time92} | [V127] LIVE Chain ({selected_underlying}) | GEX: {_net_gex:+,.0f} Cr"
+            else:
+                _mp_label93 = f"Data: {_data_time92} | [V127] CACHED ({selected_underlying}) - REFRESH PCR dabao | GEX: {_net_gex:+,.0f} Cr"
+            _v88_live_card(f"Max Pain Gravity - {selected_underlying}", f"{max_pain_val:,.0f}", float(max_pain_val), f"max_pain_{selected_underlying}", _mp_label93)
     # V104 LIVE FEED STATUS BAR - Ek hi jagah saare feed ka LIVE/STALE + age, taaki trade setup se pehle pata chale kis number pe bharosa karna hai
     try:
         _spot_age104 = 999.0; _spot_live104 = False
         try:
-            _sp_ts104 = float(_v59_ss_get('_v104_last_spot_ts_NIFTY', 0) or 0)
+            _sp_ts104 = float(_v59_ss_get(f'_v104_last_spot_ts_{selected_underlying}', 0) or 0)  # V127: pehle BANKNIFTY pe bhi NIFTY ka spot time padhta tha
             if _sp_ts104: _spot_age104 = time.time() - _sp_ts104; _spot_live104 = bool(_spot_age104 < 90)
         except Exception: pass
-        _pcr_age_s104 = float(_v59_ss_get('_last_pcr_ts', 0) or 0); _pcr_age_sec104 = (time.time() - _pcr_age_s104) if _pcr_age_s104 else 999.0
+        _pcr_age_s104 = float(_v127_read_pcr(selected_underlying).get("ts") or 0); _pcr_age_sec104 = (time.time() - _pcr_age_s104) if _pcr_age_s104 else 999.0  # V127 per-index
         _feed_items104 = []
         _feed_items104.append(f"Spot: {('🟢 LIVE ' + f'{_spot_age104:.0f}s' ) if _spot_live104 else ('🔴 STALE ' + f'{_spot_age104:.0f}s' if _spot_age104 < 999 else '🔴 STALE')}")
         _feed_items104.append(f"VIX: {'🟢 LIVE' if 'Yahoo' in str(_vix_src93) or 'Stooq' in str(_vix_src93) else '🔴 STALE'}")
         _feed_items104.append(f"PCR: {'🟢 LIVE' if _pcr_live93 else '🔴 STALE ' + f'{_pcr_age_sec104/60:.0f}m'}")
         # V107: PCR LIVE Quantsapp hai to Max Pain bhi LIVE Quantsapp hai - Chain STALE hone pe bhi Max Pain ko STALE mat bolo
-        _mp_live107 = bool(_mp_live93 or ("Quantsapp" in str(_pcr_src103)))
+        _mp_live107 = bool(_mp_live93 and max_pain_val and _v127_mp_valid(selected_underlying, max_pain_val, spot))  # V127: sirf Quantsapp naam se LIVE nahi, value valid honi chahiye
         _feed_items104.append(f"Chain/MaxPain: {'🟢 LIVE' if _mp_live107 else '🔴 STALE'}")
         _feed_str104 = " | ".join(_feed_items104)
         if (not _spot_live104) or (not _pcr_live93) or (not _mp_live107):
@@ -9960,8 +10121,10 @@ def _v21_yahoo(symbol):
     # V55.5 VIX FIX - Yahoo query1 Cloud pe 403 deta hai, isliye query2 bhi try karo
     try:
         import requests as _rq
-        mp = {"NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","FINNIFTY":"^NSEBANK","SENSEX":"^BSESN","INDIA_VIX":"^INDIAVIX"}
-        ysym = mp.get(symbol,"^NSEI")
+        mp = {"NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","FINNIFTY":"NIFTY_FIN_SERVICE.NS","SENSEX":"^BSESN","BANKEX":"^BSEBANK","INDIA_VIX":"^INDIAVIX"}  # V127
+        ysym = mp.get(str(symbol).upper())
+        if not ysym:
+            return None  # V127: unknown index pe NIFTY spot mat do
         for _base in ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"]:
             try:
                 url = f"{_base}/v8/finance/chart/{ysym}?interval=1m&range=1d"
@@ -12010,11 +12173,13 @@ def fetch_verified_spot(symbol: str) -> Dict[str, Any]:
     now = datetime.now(IST)
     now_str = now.strftime("%H:%M:%S IST")
     sym = str(symbol).upper()
-    stooq_map = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "FINNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix", "NIFTY_50": "%5Ensei"}
-    yahoo_map = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "FINNIFTY": "^NSEBANK", "SENSEX": "^BSESN", "INDIA_VIX": "^INDIAVIX", "NIFTY_50": "^NSEI"}
+    stooq_map = {"NIFTY": "%5Ensei", "BANKNIFTY": "%5Ensebank", "SENSEX": "%5Ebse", "INDIA_VIX": "%5Eindiavix", "NIFTY_50": "%5Ensei"}  # V127: FINNIFTY pe BankNifty spot hataya
+    yahoo_map = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "FINNIFTY": "NIFTY_FIN_SERVICE.NS", "SENSEX": "^BSESN", "BANKEX": "^BSEBANK", "INDIA_VIX": "^INDIAVIX", "NIFTY_50": "^NSEI"}
     # 1. STOOQ - sabse fast, Streamlit pe kabhi block nahi
     try:
-        sq = stooq_map.get(sym, "%5Ensei")
+        sq = stooq_map.get(sym)
+        if not sq:
+            raise ValueError("V127 no stooq symbol for this index")
         r = requests.get(f"https://stooq.com/q/l/?s={sq}&f=sd2t2ohlcv&h&e=csv", timeout=2, headers={"User-Agent": "Mozilla/5.0"})
         if r.status_code == 200 and "," in r.text:
             lines2 = r.text.strip().split("\n")
@@ -12027,7 +12192,9 @@ def fetch_verified_spot(symbol: str) -> Dict[str, Any]:
         pass
     # 2. YAHOO CHART API - query1 + query2
     try:
-        ysym = yahoo_map.get(sym, "^NSEI")
+        ysym = yahoo_map.get(sym)
+        if not ysym:
+            raise ValueError("V127 no yahoo symbol for this index")
         for _base in ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"]:
             try:
                 r = requests.get(f"{_base}/v8/finance/chart/{ysym}?interval=1m&range=1d", timeout=3, headers={"User-Agent": "Mozilla/5.0"})
@@ -12053,7 +12220,7 @@ def fetch_verified_spot(symbol: str) -> Dict[str, Any]:
         if raw.status_code == 200:
             data = raw.json()
             if isinstance(data, dict) and "data" in data:
-                name_check = "NIFTY BANK" if sym == "BANKNIFTY" else ("NIFTY 50" if sym == "NIFTY" else sym)
+                name_check = {"BANKNIFTY": "NIFTY BANK", "NIFTY": "NIFTY 50", "FINNIFTY": "NIFTY FINANCIAL SERVICES", "MIDCPNIFTY": "NIFTY MIDCAP SELECT"}.get(sym, sym)  # V127
                 for idx in data["data"]:
                     if isinstance(idx, dict):
                         if str(idx.get("indexSymbol", "")).strip().upper() == name_check or str(idx.get("index", "")).strip().upper() == name_check:
@@ -12627,8 +12794,8 @@ def calculate_advanced_greeks(spot: float, strike: float, dte_days: float, rate:
 def compute_gex_and_max_pain(chain: pd.DataFrame, spot: Optional[float], symbol: str = "NIFTY") -> Dict[str, Any]:
     if chain is None or chain.empty or not spot or spot <= 0:
         return {
-            "net_gex_cr": 0.0, "gex_regime": "NEUTRAL", "gamma_flip": spot or 25000,
-            "max_pain": spot or 25000, "call_wall": (spot or 25000) + 200, "put_wall": (spot or 25000) - 200,
+            "net_gex_cr": 0.0, "gex_regime": "NEUTRAL", "gamma_flip": spot or 0,  # V127: spot na ho to fake 25000 nahi (BANKNIFTY pe galat tha)
+            "max_pain": spot or 0, "call_wall": (spot + 200) if spot else 0, "put_wall": (spot - 200) if spot else 0,
             "expected_move": 150.0, "atm_iv": 12.8, "pcr": None, "available": False
         }
 
@@ -14868,17 +15035,22 @@ else:
     st.caption("Paper Mode \u2022 SAFE \u2022 Real Trading OFF \u2022 Ram kahani hide hai - sidebar me tick karke dikha sakte ho")
 
 st.sidebar.header(f"{STOPWATCH} Strategy Timeframe")
+_tf_options127 = list(TIMEFRAME_CONFIG.keys())
+_tf_saved127 = _v127_saved_choice("tf", "selected_tf_key", _tf_options127, "15m")  # V127: refresh pe last timeframe
 selected_tf_key = st.sidebar.selectbox(
     "Candle Resolution / Timeframe",
-    options=list(TIMEFRAME_CONFIG.keys()),
-    index=3,
+    options=_tf_options127,
+    index=_tf_options127.index(_tf_saved127),
     format_func=lambda k: TIMEFRAME_CONFIG[k]["label"],
     help="Select timeframe: 1m up to 3 Months. All indicators, targets, and ETA calculations adapt to this resolution."
 )
+_v127_remember("tf", selected_tf_key, "selected_tf_key")
 active_tf = TIMEFRAME_CONFIG[selected_tf_key]
 
 st.sidebar.header(f"{GEAR} Trading Environment")
-segment_mode = st.sidebar.radio("Active Market Segment", [f"{CHART_BAR} Index & Options Advisor", f"{CHART_UP} Universal 5,000+ Equity Research (NSE & BSE)"])
+_seg_saved127 = _v127_saved_choice("seg", "segment_mode_key", ["index", "equity"], "index")  # V127: refresh pe last segment
+segment_mode = st.sidebar.radio("Active Market Segment", [f"{CHART_BAR} Index & Options Advisor", f"{CHART_UP} Universal 5,000+ Equity Research (NSE & BSE)"], index=(1 if _seg_saved127 == "equity" else 0))
+_v127_remember("seg", "equity" if "Universal 5,000+" in segment_mode else "index", "segment_mode_key")
 
 st.sidebar.divider()
 st.sidebar.header(f"{SHIELD} Risk Circuit Settings")
@@ -15239,12 +15411,23 @@ else:
     default_scan_interval = ps_auto.get('auto_scan_interval', 5)
     default_time_mode = ps_auto.get('auto_time_mode', "Full Day (9:15-15:30)")
     
-    auto_alert_enabled = st.sidebar.checkbox("✅ Enable Auto Entry/Exit Alerts (No Scan Click)", value=default_auto_enabled, help="When ON, scans every 5 min and sends Telegram automatically without clicking SCAN ALL")
-    auto_scan_interval = st.sidebar.slider("Auto Scan Interval (min)", 1, 15, default_scan_interval, help="How often to auto scan for new setups")
+    # V127: Auto settings bhi URL me yaad - refresh pe file wipe ho to bhi last setting khulegi
+    _aa127 = _v127_saved_choice("aa", "auto_alert_enabled_qp", ["1", "0"], "1" if default_auto_enabled else "0")
+    auto_alert_enabled = st.sidebar.checkbox("✅ Enable Auto Entry/Exit Alerts (No Scan Click)", value=(_aa127 == "1"), help="When ON, scans every 5 min and sends Telegram automatically without clicking SCAN ALL")
+    _v127_remember("aa", "1" if auto_alert_enabled else "0", "auto_alert_enabled_qp")
+    try:
+        _asi127 = int(_v127_qp_get("asi") or default_scan_interval)
+    except Exception:
+        _asi127 = int(default_scan_interval or 5)
+    auto_scan_interval = st.sidebar.slider("Auto Scan Interval (min)", 1, 15, max(1, min(15, _asi127)), help="How often to auto scan for new setups")
+    _v127_remember("asi", auto_scan_interval, "auto_scan_interval_qp")
     # V102: Auto-refresh controls - Position hai to fast, nahi hai to slow. Default ON, kyunki bina iske status badlega hi nahi.
     _ps102 = st.session_state.get('persistent_settings', {})
-    auto_refresh_enabled = st.sidebar.checkbox("🔄 Auto Refresh - Position ke liye (Pull-down automatic)", value=_ps102.get('auto_refresh_enabled', True), help="ON rahe to page khud 60s me reload hoga - pull-down karne ki zaroorat nahi. Tab khula rakhna hoga, phone sleep hone pe timer ruk jayega.")
-    auto_refresh_interval = st.sidebar.slider("Auto Refresh - Position hai to (sec)", 30, 180, int(_ps102.get('auto_refresh_interval', 60)), help="Position hai to itne sec me refresh hoga. 30s se kam mat rakho - cache 60s ka hai, wahi purana number aayega. Position nahi hai to 5 min pe refresh hoga.")
+    _ar127 = _v127_saved_choice("ar", "auto_refresh_enabled_qp", ["1", "0"], "1" if _ps102.get('auto_refresh_enabled', True) else "0")
+    auto_refresh_enabled = st.sidebar.checkbox("🔄 Auto Refresh - Position ke liye (Pull-down automatic)", value=(_ar127 == "1"), help="ON rahe to page khud 60s me reload hoga - pull-down karne ki zaroorat nahi. Tab khula rakhna hoga, phone sleep hone pe timer ruk jayega.")
+    auto_refresh_interval = st.sidebar.slider("Auto Refresh - Position hai to (sec)", 30, 180, max(30, min(180, int(_v127_qp_get('ari') or _ps102.get('auto_refresh_interval', 60) or 60))), help="Position hai to itne sec me refresh hoga. 30s se kam mat rakho - cache 60s ka hai, wahi purana number aayega. Position nahi hai to 5 min pe refresh hoga.")
+    _v127_remember("ar", "1" if auto_refresh_enabled else "0", "auto_refresh_enabled_qp")
+    _v127_remember("ari", auto_refresh_interval, "auto_refresh_interval_qp")
     try:
         save_persistent_settings({'auto_refresh_enabled': auto_refresh_enabled, 'auto_refresh_interval': auto_refresh_interval})
         st.session_state['persistent_settings'].update({'auto_refresh_enabled': auto_refresh_enabled, 'auto_refresh_interval': auto_refresh_interval})
@@ -15260,7 +15443,11 @@ else:
     
     # Time filter for auto trading - Morning/Afternoon
     st.sidebar.markdown("#### ⏰ Auto Trading Time")
-    auto_time_mode = st.sidebar.selectbox("When to Auto Trade", ["Full Day (9:15-15:30)", "Morning Only (9:15-12:00)", "Afternoon Only (12:00-15:30)", "Custom"], index=0)
+    _atime_opts127 = ["Full Day (9:15-15:30)", "Morning Only (9:15-12:00)", "Afternoon Only (12:00-15:30)", "Custom"]
+    _atime_codes127 = ["full", "morning", "afternoon", "custom"]
+    _atime_saved127 = _v127_saved_choice("atime", "auto_time_mode_code", _atime_codes127, _atime_codes127[_atime_opts127.index(default_time_mode)] if default_time_mode in _atime_opts127 else "full")  # V127: pehle default_time_mode padh ke bhi index=0 hardcode tha
+    auto_time_mode = st.sidebar.selectbox("When to Auto Trade", _atime_opts127, index=_atime_codes127.index(_atime_saved127))
+    _v127_remember("atime", _atime_codes127[_atime_opts127.index(auto_time_mode)], "auto_time_mode_code")
     
     if auto_time_mode == "Custom":
         col1, col2 = st.sidebar.columns(2)
@@ -15632,7 +15819,11 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
 
 
     
-    underlying = st.sidebar.selectbox("Active Underlying Index", UNDERLYINGS, index=0)
+    # V127: Refresh = naya session, isliye last setting URL (?idx=&exp=&opt=) se load hogi, index=0 hardcode nahi.
+    _qp_idx_before127 = _v127_qp_get("idx").upper()
+    _under_saved127 = _v127_saved_choice("idx", "active_underlying", UNDERLYINGS, "NIFTY")
+    underlying = st.sidebar.selectbox("Active Underlying Index", UNDERLYINGS, index=UNDERLYINGS.index(_under_saved127))
+    _v127_remember("idx", underlying, "active_underlying")
     # V66: Expiry ke liye NSE chain mat fetch karo (20s+). Calendar expiry instant hai, SCAN pe asli expiry aayega.
     try:
         expiries = generate_calendar_expiries(underlying)
@@ -15643,8 +15834,24 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             expiries = load_expiries(underlying)
         except Exception:
             expiries = []
-    selected_expiry = st.sidebar.selectbox(f"{STOPWATCH} Target Expiry", options=expiries, format_func=expiry_label, index=0) if expiries else None
-    option_type_choice = st.sidebar.selectbox("Option Filter", ["BOTH", "CE", "PE"])
+    if expiries:
+        if _qp_idx_before127 == str(underlying).upper():
+            # Refresh / same index: URL wali expiry hi last setting hai
+            _exp_saved127 = _v127_saved_choice("exp", f"target_expiry_{underlying}", expiries, expiries[0])
+        else:
+            # Index abhi badla hai: URL wali expiry purane index ki hai, is index ki apni saved / pehli expiry lo
+            _exp_saved127 = _v127_saved_choice("__no_qp__", f"target_expiry_{underlying}", expiries, expiries[0])
+        selected_expiry = st.sidebar.selectbox(f"{STOPWATCH} Target Expiry", options=expiries, format_func=expiry_label, index=expiries.index(_exp_saved127))
+        _v127_remember("exp", selected_expiry, f"target_expiry_{underlying}")
+    else:
+        selected_expiry = None
+    _opt_saved127 = _v127_saved_choice("opt", "option_filter", ["BOTH", "CE", "PE"], "BOTH")
+    option_type_choice = st.sidebar.selectbox("Option Filter", ["BOTH", "CE", "PE"], index=["BOTH", "CE", "PE"].index(_opt_saved127))
+    _v127_remember("opt", option_type_choice, "option_filter")
+    try:
+        st.sidebar.caption(f"💾 Yaad rakha: {underlying} | {expiry_label(selected_expiry)} | {option_type_choice} - refresh pe yahi khulega (URL me idx={underlying} hai)")
+    except Exception:
+        pass
 
     # V91: Yahan @st.fragment MAT lagana - koi bhi fragment is app me Bad message laayega. Ticker plain function hai, REFRESH / SCAN pe update hoga.
     _v89_ticker_fragment(underlying, selected_expiry, active_tf)
@@ -15714,8 +15921,9 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
         pcr_val = 1.05
         _pcr_stale103 = True
         try:
-            _last_pcr = st.session_state.get('_last_pcr_value')
-            _last_pcr_ts = float(_v59_ss_get('_last_pcr_ts', 0) or 0)
+            _c_pred127 = _v127_read_pcr(selected_underlying)  # V127: dusre index ka PCR prediction me nahi
+            _last_pcr = _c_pred127.get("pcr")
+            _last_pcr_ts = float(_c_pred127.get("ts") or 0)
             _pcr_age_pred = (time.time() - _last_pcr_ts)/60.0 if _last_pcr_ts else 999.0
             if _last_pcr and 0 < float(_last_pcr) <= 10:
                 pcr_val = float(_last_pcr); _pcr_stale103 = bool(_pcr_age_pred > 15)
@@ -15913,7 +16121,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             spot = None
         # PCR - session se last PCR lo, chain dobara mat fetch karo
         try:
-            pcr = st.session_state.get('_last_pcr_value', 1.05)
+            pcr = _v127_read_pcr(selected_underlying).get("pcr") or 1.05  # V127 per-index
             if not pcr or not (0 < float(pcr) <= 10):
                 pcr = 1.05
             else:
@@ -15944,7 +16152,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             gex_info = compute_gex_and_max_pain(chain, spot, selected_underlying)
         except Exception as _clean_e:
             logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
-            gex_info = {"net_gex_cr": 0.0, "gex_regime": "NEUTRAL", "gamma_flip": spot or 25000, "max_pain": spot or 25000, "call_wall": (spot or 25000)+200, "put_wall": (spot or 25000)-200, "expected_move": 150.0}
+            gex_info = {"net_gex_cr": 0.0, "gex_regime": "NEUTRAL", "gamma_flip": spot or 0, "max_pain": spot or 0, "call_wall": (spot+200) if spot else 0, "put_wall": (spot-200) if spot else 0, "expected_move": 150.0}  # V127 fake 25000 hataya
         light1 = analyze_candlesticks_and_volume(df_candles)
         light2 = analyze_smart_money(fii_dii, pcr, df=df_candles, current_spot=spot)
         light3 = fetch_composite_macro_news(macro_quotes)
@@ -17550,4 +17758,3 @@ try:
 except Exception:
     pass
 # st.rerun() yahan kabhi mat likhna.
-
