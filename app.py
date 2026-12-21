@@ -1,3 +1,29 @@
+# ===== V128 BUTTON FIX (21-Dec-2026) - Neeche wale 5 panel ke button kyun dead the =====
+# Panel: Trade Q&A / Telegram Q&A / Zero to Hero / Hedging Pack (+ Market View, Bulletproof)
+# JAD 1: Ye panel page ke SABSE NEECHE hai. live_fragment DUMMY hai, isliye har click pe
+#   poori file upar se chalti hai - ticker, research macro/FII, confluence, scan, ideas,
+#   portfolio, Market View, Bulletproof - tab jaake panel tak pahunchti hai.
+# JAD 2: Upar JS timer 90/120s me window.top.location.reload() kar deta tha, chahe script
+#   abhi chal hi raha ho ya tu button dabaa raha ho. Click beech me kat jata tha.
+#   FIX: Timer ab last click/touch/key ke 20s baad hi reload karega.
+# JAD 3: Market View + Bulletproof ka button result unused tha aur cache tha hi nahi -
+#   har run me dono heavy compute chalte the, isliye neeche wala har click atka lagta tha.
+#   FIX: 60s cache sach me lagaya, button on_click se cache saaf karega.
+# JAD 4: Research LOAD gate ke baad return nahi tha - LOAD dabao ya na dabao, macro/FII
+#   fetch har run chalta tha. FIX: gate pe return, macro cache 120s TTL.
+# JAD 5: _v81_safe_rerun NO-OP tha, _v81_render_flash call hi nahi hota tha.
+#   FIX: Asli rerun (sirf pending YES/NO pe), flash top pe dikhega.
+# JAD 6: REFRESH render ke BAAD cache saaf karta tha, rerun nahi hota tha - purana number
+#   hi dikhta tha. FII/Global refresh kuch saaf hi nahi karte the.
+#   FIX: Saare refresh on_click callback pe - cache script se PEHLE saaf, fresh isi run me.
+# JAD 7: Q&A quick button ka sawal text_input me aata hi nahi tha (key wala widget value=
+#   ignore karta hai), purana sawal pada ho to wahi answer hota tha.
+#   FIX: Callback session me sawal likhega, jawab save rahega, reload pe gayab nahi hoga.
+# JAD 8: ZTH/Hedge cache 30s baad expire - uske baad har rerun me bina button dabaye
+#   dobara scan chal jata tha. FIX: Last result dikhta rahega, scan sirf button pe.
+# NOTE: Result/pending fallback dict me rehte hai taaki full reload pe na udein.
+#   Ye personal app ke liye hai - dusre session me purana jawab dikh sakta hai.
+# ===== END V128 HEADER =====
 # ===== V127 BANKNIFTY MAX PAIN + LAST SETTING REMEMBER (17-Dec-2026) =====
 # Bug 1 (screenshot): BANKNIFTY select, Max Pain 25,000. Jad 3 jagah thi:
 #  (a) Max Pain valid range 20000-35000 hardcode thi (NIFTY ki range) - BankNifty ka asli
@@ -294,13 +320,25 @@ def _v59_singleton(fn):
             _V59_SINGLETON[fn.__name__] = fn(*a, **kw)
         return _V59_SINGLETON[fn.__name__]
     return _wrap
+_V128_FALLBACK_PREFIXES = ("qa_", "tg_qa_", "zth_", "v126_", "_v66_", "_v81_flash", "bp_view",
+    "_cached_macro", "_v128_", "_v65_manual", "_v103_force", "_v105_", "_v109_", "_v84_",
+    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan")
 def _v59_ss_get(key, default=None):
+    # V128: Session me key na mile to fallback dekho (sirf whitelist wale key).
+    # Full reload = naya session, pehle LOAD flag / Q&A jawab / scan result sab udd jata tha.
     if not _v87_is_main_thread():
         return _V59_FALLBACK.get(key, default)
     try:
-        return st.session_state.get(key, default)
+        if key in st.session_state:
+            return st.session_state.get(key, default)
     except Exception:
-        return _V59_FALLBACK.get(key, default)
+        pass
+    try:
+        if str(key).startswith(_V128_FALLBACK_PREFIXES):
+            return _V59_FALLBACK.get(key, default)
+    except Exception:
+        pass
+    return default
 def _v59_ss_set(key, val):
     try:
         _V59_FALLBACK[key] = val
@@ -316,9 +354,14 @@ def _v59_ss_contains(key):
     if not _v87_is_main_thread():
         return key in _V59_FALLBACK
     try:
-        return key in st.session_state
+        if key in st.session_state:
+            return True
     except Exception:
-        return key in _V59_FALLBACK
+        pass
+    try:
+        return str(key).startswith(_V128_FALLBACK_PREFIXES) and key in _V59_FALLBACK
+    except Exception:
+        return False
 
 # ===== V127 HELPERS - Per-index PCR/MaxPain + Last setting remember =====
 _V127_INDEX_RANGES = {"NIFTY": (15000, 40000), "BANKNIFTY": (30000, 90000), "FINNIFTY": (15000, 40000), "MIDCPNIFTY": (8000, 25000), "SENSEX": (40000, 130000), "BANKEX": (30000, 90000)}
@@ -484,13 +527,16 @@ def _v81_render_flash():
         return False
 
 def _v81_safe_rerun():
-    """V95: NO-OP. Pehle ye flag set karta tha, end me st.rerun() hota tha, wahi cold-start Bad message laata tha. Ab kuch nahi karega. Streamlit button pe khud rerun karta hai."""
+    """V128: Asli rerun. V95 me ye NO-OP tha, isliye jin button ka kaam rerun ke baad
+    dikhna tha wo dabane pe kuch hota hi nahi lagta tha. Refresh/Q&A/scan wale button
+    ab on_click callback se chalte hai, unko rerun nahi chahiye. Ye sirf pending
+    YES/NO jaisi jagah bacha hai. Dhyaan: st.rerun() exception phenkta hai, isko
+    except Exception me mat lapeto, warna rerun wahi dab jayega."""
     try:
         _v59_ss_set(_V81_RERUN_KEY, False)
-        return
     except Exception:
         pass
-    # Yahan _v81_safe_rerun() JANBOOJH ke nahi hai - beech me rerun hi Bad message ki jad hai.
+    st.rerun()
 
 # Polished container pattern (Hello example wala) - message ke liye fixed containers
 # c1 = button ke liye, c2 = message ke liye. Container pehle banao, message baad me usi me likho.
@@ -1581,11 +1627,8 @@ def _rw_load_patch_file():
         _rw_log(f"Patch load skip: {str(e)[:60]}")
     return False
 
-# Startup pe purane auto-rules load karo - bina network ke, app slow nahi hoga
-try:
-    _rw_load_patch_file()
-except Exception:
-    pass
+# V128: _rw_load_patch_file() yahan se hataya - ye set_page_config se pehle chal raha tha.
+# Ab ye _v5_minimal_css() ke baad chalega.
 
 def run_rule_watcher_check(force=False):
     """Main entry - 60 min me ek baar ya force pe. Returns dict with applied + pending."""
@@ -1709,11 +1752,8 @@ def render_rule_watcher_ui():
         except Exception:
             pass
 
-# V114 AUTO-START: Sidebar me Rule Watcher UI khud lag jayega, alag line add karne ki zaroorat nahi
-try:
-    render_rule_watcher_ui()
-except Exception:
-    pass
+# V128: render_rule_watcher_ui() yahan se hataya - set_page_config se pehle Streamlit UI
+# chalana galat order hai. Ab ye _v5_minimal_css() ke baad chalega.
 
 # V114 AUTO-START: Startup pe silent check mat karo - app slow hoga. 60 min wala check button / next refresh pe hoga.
 # Purane auto-rules upar _rw_load_patch_file() se already load ho gaye hai.
@@ -2053,9 +2093,10 @@ def render_market_view_panel(symbol_default="NIFTY"):
         with col_sel:
             sym = _st.selectbox("Symbol chuno - View ke liye", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="mv_symbol_select")
         with col_btn:
-            refresh = _st.button("🔄 View Refresh Karo", key="mv_refresh")
-        # Cache - har refresh pe heavy fetch na ho, 1 min ka cache
-        view = compute_market_view(sym)
+            _st.button("🔄 View Refresh Karo", key="mv_refresh", on_click=_v128_clear_view_cache, args=(sym,))
+        # V128: Sach me 60s cache - pehle comment me cache tha, code me har run fresh
+        # compute hota tha, isliye har click pe poora page atak jata tha
+        view = _qa_get_cached_view(sym)
         # Big card
         if view["colour"] == "green":
             _st.success(f"{view['emoji']} **{view['symbol']} - {view['regime']}** | Score {view['total_score']:+.0f} / 100 | Last {view['last']:,.0f} | Open {view['day_open']:,.0f} ({view['day_chg_pct']:+.2f}%) | Time {view['time']}")
@@ -2112,7 +2153,7 @@ def render_market_view_sidebar():
         with _st.sidebar.expander("📊 Market View - Opening se Ab Tak", expanded=False):
             _st.caption("Opening se last candle tak - Sideways / Bullish / Bearish")
             if _st.button("👁️ View Dekho", key="mv_sidebar_btn"):
-                v = compute_market_view("NIFTY")
+                v = _qa_get_cached_view("NIFTY")  # V128: cache wala view
                 if v:
                     _st.write(f"**{v['emoji']} NIFTY - {v['regime']}**")
                     _st.write(f"Score {v['total_score']:+.0f} | Last {v['last']:,.0f} | Open {v['day_open']:,.0f} ({v['day_chg_pct']:+.2f}%)")
@@ -2345,30 +2386,39 @@ def render_trade_qa_panel():
         # Quick questions - tap karte hi answer
         _st.caption("**Quick sawal - tap karo:**")
         qc1, qc2, qc3, qc4 = _st.columns(4)
-        quick = ""
+        # V128: on_click callback sawal session me likhega. Pehle value=quick tha,
+        # key wala widget usko ignore karta hai, isliye sawal box me aata hi nahi tha.
         with qc1:
-            if _st.button("NIFTY me CE lu ya PE?", key="qa_q1"):
-                quick = "NIFTY me CE lu ya PE?"
+            _st.button("NIFTY me CE lu ya PE?", key="qa_q1", on_click=_v128_qa_quick_cb, args=("NIFTY me CE lu ya PE?", "NIFTY"))
         with qc2:
-            if _st.button("Abhi entry lu ya wait karu?", key="qa_q2"):
-                quick = "NIFTY me abhi entry lu ya wait karu?"
+            _st.button("Abhi entry lu ya wait karu?", key="qa_q2", on_click=_v128_qa_quick_cb, args=("NIFTY me abhi entry lu ya wait karu?", "NIFTY"))
         with qc3:
-            if _st.button("Kab nikalna hai?", key="qa_q3"):
-                quick = "NIFTY me kab nikalna hai?"
+            _st.button("Kab nikalna hai?", key="qa_q3", on_click=_v128_qa_quick_cb, args=("NIFTY me kab nikalna hai?", "NIFTY"))
         with qc4:
-            if _st.button("SL aur Target kya hai?", key="qa_q4"):
-                quick = "NIFTY ka SL aur Target kya hai?"
-        q = _st.text_input("Apna sawal likho - jaise: NIFTY CE lu ya PE? / BANKNIFTY me kab entry karu? / Kab nikalna hai?", value=quick, key="qa_input", placeholder="NIFTY me CE lu ya PE?")
+            _st.button("SL aur Target kya hai?", key="qa_q4", on_click=_v128_qa_quick_cb, args=("NIFTY ka SL aur Target kya hai?", "NIFTY"))
+        q = _st.text_input("Apna sawal likho - jaise: NIFTY CE lu ya PE? / BANKNIFTY me kab entry karu? / Kab nikalna hai?", key="qa_input", placeholder="NIFTY me CE lu ya PE?")
         col_ask, col_sym = _st.columns([3, 1])
         with col_ask:
-            ask = _st.button("🤖 AI se Pucho - Fast Answer", key="qa_ask_btn", use_container_width=True)
+            ask = _st.button("🤖 AI se Pucho - Fast Answer", key="qa_ask_btn", use_container_width=True, on_click=_v128_qa_ask_cb)
         with col_sym:
             sym_hint = _st.selectbox("Symbol", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"], index=0, key="qa_symbol")
-        # Agar quick button daba to usi ko question banao
-        final_q = q if q else quick
-        if (ask or quick) and final_q:
+        # V128: Pending sawal callback se aata hai, jawab save rehta hai.
+        # Reload / dusra click ho jaye to bhi jawab gayab nahi hoga.
+        _pending128 = _v59_ss_get("qa_pending_q", "") or ""
+        if _pending128:
+            _v59_ss_set("qa_pending_q", "")
+            _sym128 = sym_hint
+            _low128 = str(_pending128).lower()
+            if any(_n128 in _low128 for _n128 in ("banknifty", "finnifty", "sensex", "midcp")):
+                _sym128 = None  # sawal me index likha hai to wahi chalega, box wala nahi
             with _st.spinner("Matrix se calculate kar raha hu..."):
-                ans = answer_trade_question(final_q, symbol_hint=sym_hint)
+                _ans128 = answer_trade_question(_pending128, symbol_hint=_sym128)
+            _v59_ss_set("qa_last_ans", _ans128)
+            _v59_ss_set("qa_last_q", _pending128)
+        ans = _v59_ss_get("qa_last_ans", None)
+        final_q = _v59_ss_get("qa_last_q", "") or ""
+        if ans:
+            _st.caption(f"**Sawal:** {final_q}")
             # Headline card
             if ans["colour"] == "green":
                 _st.success(f"**{ans['headline']}**")
@@ -2394,7 +2444,8 @@ def render_trade_qa_panel():
             # Save last QA in session for history
             try:
                 hist = _st.session_state.get("trade_qa_history", [])
-                hist.append({"q": final_q, "a": ans["headline"], "time": ans["view"].get("time", "")})
+                if _pending128:
+                    hist.append({"q": final_q, "a": ans["headline"], "time": ans["view"].get("time", "")})
                 _st.session_state["trade_qa_history"] = hist[-10:]
                 if hist:
                     _st.caption("**Pichle sawal:**")
@@ -2522,9 +2573,15 @@ def render_telegram_qa_panel():
         _st.markdown("## 📱 Telegram Q&A - On-Demand (Real-time Nahi)")
         _st.caption("Telegram me likh de - 'NIFTY CE ya PE?' - fir app khol ke neeche wala button daba de. Tabhi jawab jayega. Bina button ke koi background polling nahi chalegi, isliye app slow nahi hoga.")
         _st.caption("Limit samajh le: App band hai to Telegram bot turant jawab nahi dega. Turant jawab ke liye alag hamesha-ON server chahiye, jo is Streamlit app me nahi hai. Ye on-demand hi safe tarika hai.")
-        if _st.button("📩 Telegram ke Sawal Check Karo + Jawab Bhejo", key="tg_qa_check_btn"):
+        _st.button("📩 Telegram ke Sawal Check Karo + Jawab Bhejo", key="tg_qa_check_btn", on_click=_v128_tgqa_cb)
+        # V128: Pending flag callback se, result save - reload pe gayab nahi hoga
+        if _v59_ss_get("tg_qa_pending", False):
+            _v59_ss_set("tg_qa_pending", False)
             with _st.spinner("Telegram ke last 5 message check kar raha hu..."):
-                res = run_telegram_qa_on_demand()
+                _res128 = run_telegram_qa_on_demand()
+            _v59_ss_set("tg_qa_last_res", _res128)
+        res = _v59_ss_get("tg_qa_last_res", None)
+        if res:
             if res.get("ok"):
                 _st.success(res.get("msg", "Ho gaya"))
             else:
@@ -2902,9 +2959,24 @@ def render_bulletproof_panel(symbol_default="NIFTY"):
         with col_s:
             sym = _st.selectbox("Symbol - Bulletproof ke liye", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="bp_symbol")
         with col_b:
-            go = _st.button("🛡️ Bulletproof Check Karo", key="bp_check_btn")
-        # Cache - har baar heavy fetch na ho, Market View wala cache use karo
-        bp = compute_bulletproof(sym)
+            _st.button("🛡️ Bulletproof Check Karo", key="bp_check_btn", on_click=_v128_clear_view_cache, args=(sym,))
+        # V128: 60s cache sach me lagaya - pehle har run fresh compute hota tha
+        bp = None
+        try:
+            import time as _tm128bp
+            _bp_ts128 = float(_v59_ss_get(f"bp_view_ts_{sym}", 0) or 0)
+            _bp_old128 = _v59_ss_get(f"bp_view_{sym}", None)
+            if isinstance(_bp_old128, dict) and (_tm128bp.time() - _bp_ts128) < 60:
+                bp = _bp_old128
+        except Exception:
+            bp = None
+        if bp is None:
+            bp = compute_bulletproof(sym)
+            try:
+                import time as _tm128bp2
+                _v59_ss_set(f"bp_view_{sym}", bp); _v59_ss_set(f"bp_view_ts_{sym}", _tm128bp2.time())
+            except Exception:
+                pass
         if bp["colour"] == "green":
             _st.success(f"**{bp['symbol']} - {bp['verdict']}** | Bullish {bp['bull']}/8 | Bearish {bp['bear']}/8 | Neutral {bp['neutral']}/8")
         elif bp["colour"] == "red":
@@ -3164,25 +3236,29 @@ def render_zero_to_hero_panel():
         with col_s:
             sym = _st.selectbox("Symbol - Zero to Hero", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="zth_symbol")
         with col_b:
-            go = _st.button("🎰 Zero to Hero Scan Karo", key="zth_scan_btn")
-        # V119 FAST FIX: Load pe chain mat fetch karo - sirf button dabane pe. Nahi to har rerun pe 2-5 sec badhega, wahi purana slow.
-        # Pehli baar app khulega to sirf button dikhega, koi network nahi jayega.
-        if not go and f"zth_cache_{sym}" not in _st.session_state:
-            _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
-            _st.caption("Pichla result dekhna hai to dobara button daba, 30 sec ka cache hai.")
-            return None
-        import time as _tm
+            _st.button("🎰 Zero to Hero Scan Karo", key="zth_scan_btn", on_click=_v128_zth_cb, args=(sym,))
+        # V128: Pending flag callback se aata hai. Last result save rehta hai,
+        # reload pe gayab nahi hota, aur 30s baad bina button ke scan dobara nahi chalta.
+        _pend128 = _v59_ss_get("zth_pending_sym", "") or ""
+        go = (_pend128 == sym)
+        if go:
+            _v59_ss_set("zth_pending_sym", "")
         key = f"zth_cache_{sym}"
         ts_key = f"zth_ts_{sym}"
+        _cached128 = _v59_ss_get(key, None)
+        if not go and not _cached128:
+            _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
+            _st.caption("Ek baar scan ho gaya to last result yahin dikhta rahega, fresh ke liye dobara button daba.")
+            return None
+        import time as _tm
         now_ts = _tm.time()
-        use_cache = (key in _st.session_state) and (now_ts - float(_st.session_state.get(ts_key, 0)) < 30) and not go
-        if use_cache:
-            res = _st.session_state.get(key)
+        if _cached128 and not go:
+            res = _cached128
         else:
             with _st.spinner("Zero to Hero scan kar raha hu - chain + PCR + breakout check..."):
                 res = compute_zero_to_hero(sym)
-            _st.session_state[key] = res
-            _st.session_state[ts_key] = now_ts
+            _v59_ss_set(key, res)
+            _v59_ss_set(ts_key, now_ts)
         _st.write(f"**{res['symbol']}** | Time {res.get('time','')} | Spot {res.get('spot',0):,.0f} | Expiry {res.get('expiry','-')} | PCR {res.get('pcr') if res.get('pcr') is not None else '-'} | VIX {res.get('vix') if res.get('vix') is not None else '-'} | Day High {res.get('day_high',0):,.0f} | Day Low {res.get('day_low',0):,.0f}")
         if res.get("gates"):
             for g in res["gates"]:
@@ -3310,6 +3386,20 @@ def _v5_minimal_css():
         pass
 
 _v5_minimal_css()
+# V128: Rule Watcher + flash yahan, set_page_config ke BAAD. Flash pehle call hi nahi
+# hota tha, isliye button kaam karke bhi confirmation dikhta nahi tha.
+try:
+    _rw_load_patch_file()
+except Exception:
+    pass
+try:
+    render_rule_watcher_ui()
+except Exception:
+    pass
+try:
+    _v81_render_flash()
+except Exception:
+    pass
 # ===== V6 HIDE RAM KAHANI - 23 Nov - Default HIDE, toggle se dikhega =====
 # Upar wali V56 / V55.3 / Production Release wali ram kahani ab default HIDE hai.
 # Sidebar me checkbox hai - chahiye to tick karo, turant dikhegi, hatani ho to untick karo.
@@ -3952,8 +4042,6 @@ def _v84_do_refresh(section="ticker"):
         if str(section or "ticker").lower() in ("pcr", "ticker", "all"):
             _v59_ss_set('_v103_force_pcr', True)
     except Exception: pass
-    try: _v59_ss_set('_v103_force_pcr', True)
-    except Exception: pass
     try: _v59_ss_set('_v105_last_refresh_attempt', time.time())
     except Exception: pass
     try:
@@ -3966,7 +4054,138 @@ def _v84_do_refresh(section="ticker"):
     except Exception:
         pass
     # V109: _v84_clear_all_caches() YAHAN SE HATAYA - yehi pura page 5 min load karata tha. Sirf _v109_clear_section() upar chalega.
-    _v81_safe_rerun()
+    # V128: Ye ab button ke on_click callback se chalta hai - cache script se PEHLE
+    # saaf hota hai, fresh data isi run me aayega, rerun ki zaroorat nahi.
+    try:
+        _v81_flash(f"🔄 REFRESH dabaa - {str(section or 'ticker').upper()} section fresh fetch hoga, baaki cache se aayega", "info")
+    except Exception:
+        pass
+
+# ===== V128 BUTTON CALLBACKS - on_click script se pehle chalta hai =====
+def _v128_pcr_refresh_cb():
+    try: _v109_clear_section("pcr")
+    except Exception: pass
+    try: _v59_ss_set('_v103_force_pcr', True)
+    except Exception: pass
+    try:
+        _old128 = _v59_ss_get('_last_pcr_value', 1.05) or 1.05
+        _v59_ss_set('_v105_pcr_last_attempt', {"time": time.time(), "time_str": datetime.now(IST).strftime("%H:%M:%S"), "success": False, "pcr": float(_old128), "src": "Trying 3 sources..."})
+    except Exception: pass
+    try: _v81_flash("🔄 REFRESH PCR dabaa - fresh chain fetch hoga, thoda ruk", "info")
+    except Exception: pass
+
+def _v128_force_all_cb():
+    # V128: Pehle ye button sirf NO-OP rerun bulata tha, cache saaf hota hi nahi tha.
+    try: _v84_clear_all_caches()
+    except Exception: pass
+    try: _v59_ss_set('_v103_force_pcr', True)
+    except Exception: pass
+    try: _v59_ss_set('_v128_force_fii', True)
+    except Exception: pass
+    try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+    except Exception: pass
+    try: _v81_flash("🔄 Force Refresh - saare cache saaf, sab fresh fetch hoga, thoda time lagega", "info")
+    except Exception: pass
+
+def _v128_live_exit_cb():
+    try: _v84_do_refresh("ticker")
+    except Exception: pass
+
+def _v128_clear_view_cache(symbol="NIFTY"):
+    # V128: Market View / Bulletproof refresh - cache saaf, isi run me fresh compute.
+    try:
+        _sym128 = str(symbol or "NIFTY").upper()
+        for _k128 in (f"qa_view_{_sym128}", f"qa_view_ts_{_sym128}", f"bp_view_{_sym128}", f"bp_view_ts_{_sym128}"):
+            _v59_ss_set(_k128, None)
+            try:
+                if _k128 in st.session_state:
+                    del st.session_state[_k128]
+            except Exception:
+                pass
+        _v81_flash(f"🔄 {_sym128} view fresh compute hoga", "info")
+    except Exception:
+        pass
+
+def _v128_qa_quick_cb(question, symbol="NIFTY"):
+    try:
+        st.session_state["qa_input"] = question
+        st.session_state["qa_symbol"] = symbol
+    except Exception:
+        pass
+    _v59_ss_set("qa_pending_q", question)
+    _v81_flash(f"💬 Sawal mil gaya: {question} - jawab neeche Trade Q&A me aayega, page load hone de", "info")
+
+def _v128_qa_ask_cb():
+    try:
+        _q128 = str(st.session_state.get("qa_input", "") or "").strip()
+    except Exception:
+        _q128 = ""
+    if _q128:
+        _v59_ss_set("qa_pending_q", _q128)
+        _v81_flash(f"💬 Sawal mil gaya: {_q128} - jawab neeche Trade Q&A me aayega, page load hone de", "info")
+    else:
+        _v81_flash("Pehle sawal likho, fir AI se Pucho dabao. Ya upar se quick sawal dabao.", "warning")
+
+def _v128_tgqa_cb():
+    _v59_ss_set("tg_qa_pending", True)
+    _v81_flash("📩 Telegram sawal check hoga - result neeche Telegram Q&A me aayega, page load hone de", "info")
+
+def _v128_zth_cb(symbol="NIFTY"):
+    _v59_ss_set("zth_pending_sym", str(symbol or "NIFTY").upper())
+    _v81_flash(f"🎰 Zero to Hero scan {symbol} - result neeche scanner me aayega, page load hone de", "info")
+
+def _v128_hedge_cb():
+    _v59_ss_set("v126_pending", True)
+    _v81_flash("🛡️ Hedging Pack scan - result neeche Hedging Pack me aayega, page load hone de", "info")
+
+def _v128_manual_save_cb():
+    try:
+        _m128 = {"gift": float(st.session_state.get("v65_man_gift", 0) or 0),
+                 "ndx": float(st.session_state.get("v65_man_ndx", 0) or 0),
+                 "spx": float(st.session_state.get("v65_man_spx", 0) or 0),
+                 "crude": float(st.session_state.get("v65_man_crude", 0) or 0),
+                 "gold": float(st.session_state.get("v65_man_gold", 0) or 0),
+                 "usdinr": float(st.session_state.get("v65_man_usdinr", 0) or 0)}
+        _m128 = {k: v for k, v in _m128.items() if v and v > 0}
+        _v59_ss_set("_v65_manual_global", _m128)
+        _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+        _v81_flash(f"Manual saved: {_m128} - prediction isi run me isi se banega", "success")
+    except Exception as _e128:
+        _v81_flash(f"Save fail: {_e128}", "error")
+
+def _v128_manual_clear_cb():
+    try:
+        _v59_ss_set("_v65_manual_global", {})
+        _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+        _v81_flash("Manual cleared - ab auto feed chalega", "success")
+    except Exception:
+        pass
+
+def _v128_paper_trade_cb(idea, lot_qty):
+    try:
+        execute_paper_order(symbol=idea["symbol"], action="BUY", strike=idea["strike"],
+            option_type=idea["option"], price=idea["entry"], qty=lot_qty, sl=idea["sl"],
+            t1=idea["target1"], t2=idea["target2"], expiry=idea["expiry"],
+            reasons=idea["why"], is_equity=False)
+        _v81_flash(f"📝 Paper trade lag gaya: {idea['symbol']} {idea['strike']} {idea['option']} @ {idea['entry']}", "success")
+    except Exception as _e128:
+        _v81_flash(f"Paper trade fail: {_e128}", "error")
+
+def _v128_square_off_cb(t_id, price):
+    try:
+        close_paper_position(t_id, price, "Manual Square Off")
+        _v81_flash("📝 Square Off ho gaya - journal me dekh le", "success")
+    except Exception as _e128:
+        _v81_flash(f"Square Off fail: {_e128}", "error")
+
+def _v128_equity_paper_cb(symbol, action_dir, qty, price, sl, t1, t2, holding, reasons):
+    try:
+        execute_paper_order(symbol=symbol, action=action_dir, strike="CASH", option_type="EQ",
+            price=price, qty=qty, sl=sl, t1=t1, t2=t2, expiry=holding, reasons=reasons, is_equity=True)
+        _v81_flash(f"📝 Equity paper trade lag gaya: {symbol} {action_dir} {qty} @ {price}", "success")
+    except Exception as _e128:
+        _v81_flash(f"Equity paper trade fail: {_e128}", "error")
+# ===== END V128 CALLBACKS =====
 
 def _v84_is_stale_text():
     """Last fetch kitna purana hai? 3 min se zyada aur market khula hai to STALE warning dikhao."""
@@ -4013,8 +4232,8 @@ def _v84_refresh_bar(suffix):
             try:
                 # V109: suffix hi section hai - top/ticker -> ticker only, fii -> fii only, global -> macro only. Pura page nahi.
                 _sec109 = "ticker" if str(suffix).lower() in ("top", "bottom", "ticker") else str(suffix).lower()
-                if st.button(f"🔄 REFRESH - Sirf {str(_sec109).upper()} Section", key=f"v84_refresh_{suffix}", use_container_width=True):
-                    _v84_do_refresh(_sec109)
+                # V128: on_click - cache script se pehle saaf hoga
+                st.button(f"🔄 REFRESH - Sirf {str(_sec109).upper()} Section", key=f"v84_refresh_{suffix}", use_container_width=True, on_click=_v84_do_refresh, args=(_sec109,))
             except Exception:
                 pass
         with _c2:
@@ -7410,6 +7629,12 @@ def _v110_clear_mem_cache(section="ticker"):
             if _s110 in ("all", "vix", "ticker"):
                 if "vix" in _ks110:
                     _match110 = True
+            if _s110 in ("all", "fii"):
+                if any(_x in _ks110 for _x in ("fii", "dii")):
+                    _match110 = True
+            if _s110 in ("all", "global", "macro"):
+                if any(_x in _ks110 for _x in ("global", "macro", "gift")):
+                    _match110 = True
             if _s110 == "all":
                 _match110 = True
             if _match110:
@@ -7454,6 +7679,22 @@ def _v109_clear_section(section="pcr"):
             except Exception: pass
         if _s109 in ("vix", "ticker"):
             try: _v59_ss_set("_v105_vix_cache", {"vix": None, "ts": 0})
+            except Exception: pass
+        if _s109 == "fii":
+            # V128: Pehle FII refresh kuch saaf hi nahi karta tha, button dead tha
+            try: _v59_ss_set('_v128_force_fii', True)
+            except Exception: pass
+        if _s109 in ("global", "macro"):
+            # V128: Macro cache bina TTL ke hamesha ke liye atka tha
+            try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+            except Exception: pass
+            try:
+                import streamlit as _st128g
+                if "_cached_macro_quotes" in _st128g.session_state: del _st128g.session_state["_cached_macro_quotes"]
+            except Exception: pass
+            try:
+                _gc128 = globals().get("_V63_GLOBAL_CACHE")
+                if isinstance(_gc128, dict): _gc128["data"] = None; _gc128["ts"] = 0
             except Exception: pass
         if _s109 == "all":
             try: _v105_clear_all_caches()
@@ -7956,7 +8197,10 @@ def _v102_auto_refresh_timer(interval_sec=60, enabled=True, has_position=False):
             # V110 STREAMING FIX: Pehle window 'load' ka wait karta tha, par Streamlit ke iframe me load event
             # aksar pehle hi fire ho chuka hota hai, isliye timer kabhi shuru hi nahi hota tha = streaming dead.
             # Ab seedha setTimeout lagao, load ka wait mat karo. Iframe load hona hi matlab page load ho gaya.
-            _js105 = f"<script>setTimeout(function(){{ try{{ window.top.location.reload(); }}catch(e1){{ try{{ window.parent.location.reload(); }}catch(e2){{ window.location.reload(); }} }} }}, {_iv*1000});</script>"
+            # V128: Reload tabhi jab last click/touch/key ko 20s ho gaye ho. Pehle timer
+            # script chalte hue ya button dabate hi full reload kar deta tha, neeche
+            # wale panel ka click wahi kat jata tha.
+            _js105 = f"<script>(function(){{var iv={_iv*1000};var t0=Date.now();var lastAct=0;function act(){{lastAct=Date.now();}}try{{var d=window.top.document;d.addEventListener('click',act,true);d.addEventListener('touchstart',act,true);d.addEventListener('keydown',act,true);}}catch(e){{}}function chk(){{var now=Date.now();if(now-t0>=iv&&now-lastAct>20000){{try{{window.top.location.reload();}}catch(e1){{try{{window.parent.location.reload();}}catch(e2){{window.location.reload();}}}}}}else{{setTimeout(chk,5000);}}}}setTimeout(chk,iv);}})();</script>"
             _comp102.html(_js105, height=0)
             return True
         except Exception:
@@ -9917,14 +10161,8 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
                 else:
                     st.caption(f"⚠️ Last REFRESH PCR: {_last_att105.get('time_str')} - Tried 3 sources, 0 worked - Cloud block hai, isliye same 1.05 hai. Button kaam kar raha hai, chain nahi aa raha.")
         except Exception: pass
-        if st.button("🔄 REFRESH PCR LIVE - Sirf PCR Section (10s)", key="v103_refresh_pcr_btn", use_container_width=True):
-            # V109: Sirf PCR clear karo, Spot/Gift/VIX ko mat chhedo - isliye 10s lagega, 5 min nahi.
-            try: _v109_clear_section("pcr")
-            except Exception: pass
-            try: _v59_ss_set('_v103_force_pcr', True)
-            except Exception: pass
-            try: _v59_ss_set('_v105_pcr_last_attempt', {"time": time.time(), "time_str": datetime.now(IST).strftime("%H:%M:%S"), "success": False, "pcr": float(pcr or 1.05), "src": "Trying 3 sources..."})
-            except Exception: pass
+        # V128: on_click - cache script se pehle saaf, ticker isi run me fresh chain layega
+        st.button("🔄 REFRESH PCR LIVE - Sirf PCR Section (10s)", key="v103_refresh_pcr_btn", use_container_width=True, on_click=_v128_pcr_refresh_cb)
     with s4:
         # V127: Max Pain isi index ka valid hai tabhi number dikhao. Nahi aaya to — + STALE, fake 25,000 kabhi nahi.
         _mp_ok127 = bool(max_pain_val and _v127_mp_valid(selected_underlying, max_pain_val, spot))
@@ -12456,7 +12694,8 @@ def _v62_ensure_fii_dii():
     global fii_dii
     # V84: REFRESH dabaya hai to purana FII bhi mat dikhao, naya lao
     try:
-        if bool(_v59_ss_get("_v84_force", False)):
+        if bool(_v59_ss_get("_v84_force", False)) or bool(_v59_ss_get("_v128_force_fii", False)):
+            _v59_ss_set("_v128_force_fii", False)  # V128: FII ka alag flag, spot fetch isko nahi khayega
             fii_dii = {"available": False, "fii_net": None, "dii_net": None, "combined": None, "score": 0, "bias": "NEUTRAL", "source": "FORCE_REFRESH_V84", "phase": "REFRESH", "sync_time": "", "status": "REFRESH"}
     except Exception:
         pass
@@ -15065,8 +15304,7 @@ except Exception as _clean_e:
     pass
 _v80_set_portfolio_field("daily_loss_limit", max_loss_input)  # V80: safe set
 
-if st.sidebar.button(f"{REFRESH} Force Refresh All Caches", use_container_width=True):
-    _v81_safe_rerun()  # V55.4: cache clear hataya - clear() + rerun ek saath SessionInfo error deta hai
+st.sidebar.button(f"{REFRESH} Force Refresh All Caches", use_container_width=True, key="v128_force_all_btn", on_click=_v128_force_all_cb)  # V128: pehle cache saaf hota hi nahi tha
 
 # ===== V7 AI FIX + HEALTH - Sidebar me, Gemini function ke BAAD hai isliye yahan safe hai =====
 try:
@@ -15335,22 +15573,7 @@ if "Universal 5,000+" in segment_mode:
 
                 # 8. PAPER TRADE EXECUTION FOR EQUITY
                 if analysis["action_dir"] in ["BUY", "SELL"]:
-                    if st.button(f"{ROCKET} EXECUTE EQUITY PAPER TRADE: {analysis['action_dir']} {analysis['recommended_qty']} SHARES OF {stock['symbol']} @ ₹{fmt(analysis['price'])}", type="primary", use_container_width=True):
-                        execute_paper_order(
-                            symbol=stock["symbol"],
-                            action=analysis["action_dir"],
-                            strike="CASH",
-                            option_type="EQ",
-                            price=analysis["price"],
-                            qty=analysis["recommended_qty"],
-                            sl=analysis["sl"],
-                            t1=analysis["t1"],
-                            t2=analysis["t2"],
-                            expiry=tf["holding"],
-                            reasons=" | ".join(analysis["reasons"][:3]),
-                            is_equity=True,
-                        )
-                        _v81_safe_rerun()
+                    st.button(f"{ROCKET} EXECUTE EQUITY PAPER TRADE: {analysis['action_dir']} {analysis['recommended_qty']} SHARES OF {stock['symbol']} @ ₹{fmt(analysis['price'])}", type="primary", use_container_width=True, key=f"v128_eq_paper_{stock['symbol']}", on_click=_v128_equity_paper_cb, args=(stock["symbol"], analysis["action_dir"], analysis["recommended_qty"], analysis["price"], analysis["sl"], analysis["t1"], analysis["t2"], tf["holding"], " | ".join(analysis["reasons"][:3])))  # V128: callback
 
             return analysis, fundamentals, corp_intel
 
@@ -15767,6 +15990,8 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                                     else:
                                         st.error(f"❌ Order failed: {msg}")
                                 except Exception as e:
+                                    if type(e).__name__ in ("RerunException", "StopException"):
+                                        raise  # V128: rerun ko mat dabao
                                     st.error(f"Error: {e}")
                         with col3:
                             if st.button(f"❌ NO - Cancel", key=f"no_{pkey}"):
@@ -15775,6 +16000,8 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                                     _v81_flash("❌ Cancelled - Order not placed", "info")
                                     _v81_safe_rerun()
                                 except Exception as _clean_e:
+                                    if type(_clean_e).__name__ in ("RerunException", "StopException"):
+                                        raise  # V128: rerun ko mat dabao
                                     logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
                                     pass
                         st.divider()
@@ -15782,6 +16009,8 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                     st.error(f"Pending render error {pkey}: {e}")
                     continue
         except Exception as e:
+            if type(e).__name__ in ("RerunException", "StopException"):
+                raise  # V128: rerun ko mat dabao
             pass
     
     # V55.4 - Telegram callback check - SIRF tab jab Telegram ON ho, har load pe nahi
@@ -15873,17 +16102,14 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             _v66_loaded = False
         if not _v66_loaded:
             st.info("⚡ V66 Fast Boot: Global + Prediction abhi load nahi hua hai, taaki app 2s me khule. Neeche LOAD dabao to 10s me aayega, ya SCAN dabao to uske saath aayega.")
-            try:
-                if st.button("🌍 LOAD Global + Prediction (10 sec, 1 baar)", key="v66_load_global_btn", use_container_width=True):
-                    _v59_ss_set("_v66_global_loaded", True)
-                    _v81_safe_rerun()
-            except Exception:
-                pass
+            # V128: on_click - flag script se pehle set, isi run me load hoga
+            st.button("🌍 LOAD Global + Prediction (10 sec, 1 baar)", key="v66_load_global_btn", use_container_width=True, on_click=_v59_ss_set, args=("_v66_global_loaded", True))
             # Placeholder - bina network ke, taaki aage ka page atke nahi
             st.caption("Prediction: SCAN / LOAD ke baad dikhega | PCR: 1.05 (cached) | Global: Not loaded yet")
-            macro_data = {}
-            pcr_val = 1.05
-            # V79: FII hard-coded False HATA DIYA - ye hi Awaiting ki jad thi. Ab load pe hi auto-fetch hoga, SCAN ka wait nahi karega.
+            # V128: Yahan RETURN hai. Pehle return nahi tha, isliye LOAD dabao ya na
+            # dabao, neeche macro + FII fetch har run chalta tha aur page atak jata
+            # tha - button ka matlab hi nahi bacha tha, neeche wale panel bhi late hote the.
+            return
         try:
             _fd79 = _v62_ensure_fii_dii()
             if isinstance(_fd79, dict) and _fd79.get("available"):
@@ -15904,13 +16130,15 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
         # V66: LOAD ho chuka hai, ab hi fetch karo - pehle cached, nahi to 1 baar live
         macro_data = {}
         try:
-            _cached_macro = st.session_state.get('_cached_macro_quotes', {})
-            if _cached_macro:
+            _cached_macro = _v59_ss_get('_cached_macro_quotes', {}) or {}
+            _macro_ts128 = float(_v59_ss_get('_cached_macro_quotes_ts', 0) or 0)
+            if _cached_macro and (time.time() - _macro_ts128) < 120:
                 macro_data = _cached_macro
             else:
                 macro_data = global_macro_inst.fetch_macro_quotes() if global_macro_inst else {}
                 try:
-                    st.session_state['_cached_macro_quotes'] = macro_data
+                    _v59_ss_set('_cached_macro_quotes', macro_data)
+                    _v59_ss_set('_cached_macro_quotes_ts', time.time())
                 except Exception as _clean_e:
                     logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
                     pass
@@ -16035,22 +16263,9 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                         _mcrude = st.number_input("Brent Crude manual LTP (e.g. 64.5)", value=float(_cur_m.get("crude", 0) or 0), step=0.1, key="v65_man_crude")
                         _mgold = st.number_input("Gold manual LTP (e.g. 3890)", value=float(_cur_m.get("gold", 0) or 0), step=1.0, key="v65_man_gold")
                         _musd = st.number_input("USDINR manual LTP (e.g. 88.5)", value=float(_cur_m.get("usdinr", 0) or 0), step=0.1, key="v65_man_usdinr")
-                    if st.button("✅ Manual Global SAVE - Isi se prediction banega", key="v65_man_save"):
-                        try:
-                            _new_m = {"gift": float(_mgift or 0), "ndx": float(_mndx or 0), "spx": float(_mspx or 0), "crude": float(_mcrude or 0), "gold": float(_mgold or 0), "usdinr": float(_musd or 0)}
-                            _new_m = {k: v for k, v in _new_m.items() if v and v > 0}
-                            _v59_ss_set("_v65_manual_global", _new_m)
-                            _v81_flash(f"Manual saved: {_new_m} - Ab REFRESH daba, prediction isi se banega", "success")
-                            _v81_safe_rerun()
-                        except Exception as _me:
-                            st.error(f"Save fail: {_me}")
-                    if st.button("🗑️ Manual CLEAR - Wapas auto feed pe jao", key="v65_man_clear"):
-                        try:
-                            _v59_ss_set("_v65_manual_global", {})
-                            _v81_flash("Manual cleared - ab auto feed chalega", "success")
-                            _v81_safe_rerun()
-                        except Exception:
-                            pass
+                    # V128: on_click - save script se pehle, prediction isi run me isi se banega
+                    st.button("✅ Manual Global SAVE - Isi se prediction banega", key="v65_man_save", on_click=_v128_manual_save_cb)
+                    st.button("🗑️ Manual CLEAR - Wapas auto feed pe jao", key="v65_man_clear", on_click=_v128_manual_clear_cb)
                 except Exception:
                     pass
         except Exception:
@@ -16144,7 +16359,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
             df_candles = pd.DataFrame()
         try:
-            macro_quotes = st.session_state.get('_cached_macro_quotes', {}) or (global_macro_inst.fetch_macro_quotes() if global_macro_inst else None)
+            macro_quotes = _v59_ss_get('_cached_macro_quotes', {}) or None  # V128: yahan fetch mat karo, research section ka kaam hai, warna LOAD gate bekaar hai
         except Exception as _clean_e:
             logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
             macro_quotes = None
@@ -16214,8 +16429,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             st.markdown(_v101_box_html("YELLOW", "🟡 WAIT KARO - NO TRADE", f"{confluence['signal']} | Action: {_act101} | Confidence: {confluence['confidence']}% | Sideways hai, jabardasti trade mat lo | {confluence['rationale']}"), unsafe_allow_html=True)
 
         st.markdown(f"### {SHIELD} Live Position Exit Monitor ({tf['smartapi']}) - 🔴 LIVE STREAMING")
-        if st.button(f"🔄 REFRESH LIVE EXIT ({tf['smartapi']}) - Spot + LTP LIVE", key=f"refresh_exit_{tf['smartapi']}", use_container_width=True):
-            _v81_safe_rerun()  # V55.4: cache clear hataya
+        st.button(f"🔄 REFRESH LIVE EXIT ({tf['smartapi']}) - Spot + LTP LIVE", key=f"refresh_exit_{tf['smartapi']}", use_container_width=True, on_click=_v128_live_exit_cb)  # V128: cache saaf karke fresh
         # V102 AUTO-REFRESH TIMER - Yahan lagaya hai, taaki Position wali screen pe hi auto-refresh ho, har page pe nahi.
         # Logic: Position hai to user wale interval pe (default 60s), Position nahi hai to 300s pe. OFF hai to timer nahi lagega.
         try:
@@ -16440,14 +16654,14 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
         # V45: Always scan, but respect time for real trading
         import time
         current_time = time.time()
-        last_scan = st.session_state.get('last_auto_scan', 0)
+        last_scan = float(_v59_ss_get('last_auto_scan', 0) or 0)  # V128: reload pe scan dobara na chale
         
         # For high conviction (85%+), scan every 2 min even outside time
         # For normal, respect interval
         scan_interval = auto_scan_interval
         if current_time - last_scan >= (scan_interval * 60):
             should_auto_scan = True
-            st.session_state['last_auto_scan'] = current_time
+            _v59_ss_set('last_auto_scan', current_time)  # V128: reload pe bhi yaad rahe
             if time_ok:
                 st.info(f"🤖 Auto Scanning... (Interval: {auto_scan_interval} min) | Time: {now_ist_check.strftime('%H:%M IST')} | High conviction alerts ACTIVE")
             else:
@@ -16934,13 +17148,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
 
                         col_paper, col_real = st.columns(2)
                         with col_paper:
-                            if st.button(f"{ROCKET} PAPER TRADE: 1 LOT ({lot_qty} QTY) #{i}", key=f"btn_paper_{i}"):
-                                execute_paper_order(
-                                    symbol=idea["symbol"], action="BUY", strike=idea["strike"], option_type=idea["option"],
-                                    price=idea["entry"], qty=lot_qty, sl=idea["sl"], t1=idea["target1"], t2=idea["target2"],
-                                    expiry=idea["expiry"], reasons=idea["why"], is_equity=False
-                                )
-                                _v81_safe_rerun()
+                            st.button(f"{ROCKET} PAPER TRADE: 1 LOT ({lot_qty} QTY) #{i}", key=f"btn_paper_{i}", on_click=_v128_paper_trade_cb, args=(dict(idea), lot_qty))  # V128: callback, rerun ka wait nahi
                         with col_real:
                             if False:  # CLEANED SAFE: real trading hard OFF
                                 if st.button(f"🔴 REAL BUY: {idea['strike']} {idea['option']} ({real_trading_qty} lots) #{i}", key=f"btn_real_{i}", type="primary"):
@@ -17043,9 +17251,7 @@ else:
             gross = (mock_curr - pos["entry_price"]) * pos["qty"] if pos["action"] == "BUY" else (pos["entry_price"] - mock_curr) * pos["qty"]
             st.metric("Est. Unrealized", f"₹{gross:+,.2f}")
         with p_col5:
-            if st.button(f"Square Off #{t_id}", key=f"sq_{t_id}"):
-                close_paper_position(t_id, mock_curr, "Manual Square Off")
-                _v81_safe_rerun()
+            st.button(f"Square Off #{t_id}", key=f"sq_{t_id}", on_click=_v128_square_off_cb, args=(t_id, mock_curr))  # V128: callback
 
 st.markdown("### Completed Trade Journal (With Regulatory Charges Deducted)")
 journal = _v80_get_portfolio().get("trade_history", [])  # V80
@@ -17563,13 +17769,19 @@ def render_hedge_pack_panel(symbol_default="NIFTY"):
             _wing_steps = _st.slider("Wing - Short se Hedge Leg kitni door (steps me)", 1, 8, 4, key="v126_wing")
         with _c_l:
             _lots = _st.number_input("Kitne lot?", min_value=1, max_value=20, value=1, step=1, key="v126_lots")
-        _go = _st.button("🛡️ Hedging Pack Scan Karo", key="v126_scan_btn")
+        _st.button("🛡️ Hedging Pack Scan Karo", key="v126_scan_btn", on_click=_v128_hedge_cb)
+        # V128: Pending flag callback se. Last pack save rehta hai, reload pe gayab
+        # nahi hota, 30s baad bina button ke scan dobara nahi chalta.
+        _go = bool(_v59_ss_get("v126_pending", False))
+        if _go:
+            _v59_ss_set("v126_pending", False)
         _cache_key = f"v126_cache_{_sym}_{_exp}_{_dist_steps}_{_wing_steps}"
         _ts_key = f"v126_ts_{_sym}_{_exp}"
         import time as _tm126
         _now_ts = _tm126.time()
-        _use_cache = (_cache_key in _st.session_state) and (_now_ts - float(_st.session_state.get(_ts_key, 0)) < 30) and not _go
-        if not _go and _cache_key not in _st.session_state:
+        _cached_pack128 = _v59_ss_get(_cache_key, None)
+        _use_cache = bool(_cached_pack128) and not _go
+        if not _go and not _cached_pack128:
             _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
             # Paper log phir bhi dikha do
             try:
@@ -17582,7 +17794,7 @@ def render_hedge_pack_panel(symbol_default="NIFTY"):
                 pass
             return None
         if _use_cache:
-            _pack = _st.session_state.get(_cache_key)
+            _pack = _cached_pack128
         else:
             with _st.spinner("Hedging pack bana raha hu - live chain + spot + Greeks..."):
                 _spot = _v126_spot(_sym)
@@ -17599,8 +17811,8 @@ def render_hedge_pack_panel(symbol_default="NIFTY"):
                 _pack["chain_map"] = _cmap
                 _pack["expiry"] = _exp
                 _pack["symbol"] = _sym
-            _st.session_state[_cache_key] = _pack
-            _st.session_state[_ts_key] = _now_ts
+            _v59_ss_set(_cache_key, _pack)
+            _v59_ss_set(_ts_key, _now_ts)
         if not _pack or not _pack.get("strategies"):
             _st.error("Koi strategy nahi bani - kisi leg ka live premium 0 / missing hai. Chain dobara scan kar.")
             return None
@@ -17686,10 +17898,12 @@ def render_hedge_pack_panel(symbol_default="NIFTY"):
             if _st.button("🛡️ Is Position Ka Hedge Nikalo", key="v126_hedge_btn"):
                 _cmap2 = _pack.get("chain_map", {})
                 _step2 = _pack.get("step", 50)
-                _hedges = _v126_hedge_options(_p_action, _p_type, _p_strike, _p_entry, _spot, _cmap2, _dist_steps * _step2, _wing_steps * _step2, _lot, int(_p_lots), _sym)
-                if not _hedges:
+                _hedges_new128 = _v126_hedge_options(_p_action, _p_type, _p_strike, _p_entry, _spot, _cmap2, _dist_steps * _step2, _wing_steps * _step2, _lot, int(_p_lots), _sym)
+                _v59_ss_set("v126_last_hedges", _hedges_new128)  # V128: save, taaki Paper Save button dabane pe result gayab na ho
+                if not _hedges_new128:
                     _st.error("Koi hedge nahi bana - hedge legs ka live premium missing hai. Scan dobara daba.")
-                else:
+            _hedges = _v59_ss_get("v126_last_hedges", None)
+            if _hedges:
                     _st.write(f"**Khuli Position:** {_p_action} {_p_strike:.0f} {_p_type} @ ₹{_p_entry:.1f} | {_p_lots} lot | Spot {_spot:,.0f}")
                     if _p_action == "BUY":
                         _st.write(f"**Bina hedge ke Max Loss:** ₹{_p_entry * _lot * int(_p_lots):,.0f} (pura premium ja sakta hai)")
