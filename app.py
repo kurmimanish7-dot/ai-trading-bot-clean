@@ -1,3 +1,25 @@
+# ===== V130 AUTO GLOBAL + TELEGRAM AUTO ANSWER (22-Dec-2026) =====
+# Shikayat 1: LOAD Global button dabane pe bhi Global/Prediction nahi aata tha.
+#   Jad: Button sirf flag set karta tha, flag check page ke bahut neeche tha.
+#   Click ke baad pura script upar se chalta tha, beech me reload/reboot ho
+#   to flag udd jata tha, wapas placeholder. FII fail pe return bhi tha.
+#   Fix: LOAD gate hi hataya. Section aaya matlab Global khud load hoga,
+#   120s cache hai isliye har reload pe network nahi marega. FAILED result
+#   cache me nahi jayega. FII fail ho to bhi Global chalega.
+# Shikayat 2: Telegram pe sawal bheja, jawab nahi aaya.
+#   Jad 1: Jawab sirf button dabane pe jata tha, auto tha hi nahi.
+#   Jad 2: Offset/done sirf session me the, reload pe udd jate the. Telegram
+#     bina offset ke purane 5 message hi deta rehta tha, naya sawal peeche
+#     atka rehta tha.
+#   Jad 3: Send fail/block ho jaye to bhi sawal done mark ho jata tha.
+#   Fix: App khula ho to har 90 sec auto check, offset fallback me save,
+#     Telegram ko confirm (ack), send result check, fail wala sawal delete
+#     nahi hoga, dobara try hoga. force=True se time filter jawab nahi rokega.
+# Sach wali limit: App band/sleep ho to Telegram jawab nahi jayega. Uske
+#   liye alag hamesha-ON server chahiye, Streamlit app me wo nahi hai.
+#   App kholte hi pending sawal ka jawab chala jayega.
+# Koi feature hataya nahi. Fragment nahi lagaya. Real trading pehle jaisa OFF.
+# ===== END V130 HEADER =====
 # ===== V128 BUTTON FIX (21-Dec-2026) - Neeche wale 5 panel ke button kyun dead the =====
 # Panel: Trade Q&A / Telegram Q&A / Zero to Hero / Hedging Pack (+ Market View, Bulletproof)
 # JAD 1: Ye panel page ke SABSE NEECHE hai. live_fragment DUMMY hai, isliye har click pe
@@ -2474,18 +2496,20 @@ def render_trade_qa_panel():
 #   koi background loop, koi polling, koi slow nahi hoga.
 # - Agar Telegram me sawal bheja aur app nahi khola, to jawab nahi jayega. Ye limitation hai, chupaya nahi.
 
-def _tgqa_get_updates(bot_token, offset=None):
+def _tgqa_get_updates(bot_token, offset=None, wait_sec=0):
+    # V130: wait_sec=0 matlab pending hai to turant do, nahi to turant khaali.
+    # Pehle timeout=5 long-poll tha, har check 5-10 sec atak jata tha.
     try:
         import requests as _rq
         url = f"https://api.telegram.org/bot{bot_token}/getUpdates"
-        params = {"timeout": 5, "limit": 5, "allowed_updates": ["message"]}
+        params = {"timeout": int(wait_sec or 0), "limit": 20, "allowed_updates": ["message"]}
         if offset is not None:
-            params["offset"] = offset
-        r = _rq.get(url, params=params, timeout=10)
+            params["offset"] = int(offset)
+        r = _rq.get(url, params=params, timeout=int(wait_sec or 0) + 5)
         if r.status_code == 200:
             j = r.json()
             if j.get("ok"):
-                return j.get("result", [])
+                return j.get("result", []) or []
         return []
     except Exception:
         return []
@@ -2496,16 +2520,14 @@ def _tgqa_is_question(text):
     low = text.lower().strip()
     if len(low) < 3:
         return False
-    # Bot commands / test / alerts ko sawal mat samjho
     if low.startswith("/"):
         return False
     keys = ["ce", "pe", "call", "put", "nifty", "banknifty", "sensex", "finnifty", "lu", "lena", "entry", "exit", "nikal", "sl", "target", "kab", "kya", "hold", "trade", "?"]
     return any(k in low for k in keys)
 
-def run_telegram_qa_on_demand():
-    """Button dabane pe hi chalega. Returns list of answered."""
+def run_telegram_qa_on_demand(auto=False):
+    """Manual button ya V130 auto check se chalega. Returns dict."""
     try:
-        import streamlit as _st
         bot_token, chat_id = ("", "")
         try:
             if "get_telegram_keys" in globals():
@@ -2513,14 +2535,27 @@ def run_telegram_qa_on_demand():
         except Exception:
             bot_token, chat_id = "", ""
         if not bot_token or not chat_id:
-            return {"ok": False, "msg": "Telegram token/chat ID nahi mila. Pehle Telegram settings me daalo."}
-        # Processed IDs - dobara jawab na jaye
-        done = set(_st.session_state.get("tg_qa_done_ids", []))
-        offset = _st.session_state.get("tg_qa_offset", None)
-        updates = _tgqa_get_updates(bot_token, offset)
+            return {"ok": False, "msg": "Telegram token/chat ID nahi mila. Pehle Telegram settings me daalo.", "answered": []}
+        # V130 JAD FIX: done/offset/history pehle sirf st.session_state me the.
+        # Full reload = naya session = offset udd gaya. Telegram bina offset ke
+        # sabse purane 5 unconfirmed message hi deta rehta tha, naya sawal
+        # uske peeche atka rehta tha, kabhi aata hi nahi tha.
+        # Ab fallback dict me hai, reload pe bhi yaad rahega.
+        done = set()
+        try:
+            done.update(int(x) for x in (_v59_ss_get("tg_qa_done_ids", []) or []))
+        except Exception:
+            pass
+        offset = _v59_ss_get("tg_qa_offset", None)
+        try:
+            offset = int(offset) if offset is not None else None
+        except Exception:
+            offset = None
+        updates = _tgqa_get_updates(bot_token, offset, wait_sec=0)
         if not updates:
             return {"ok": True, "msg": "Telegram me koi naya sawal nahi mila.", "answered": []}
         answered = []
+        failed = []
         max_id = offset
         for u in updates:
             try:
@@ -2531,54 +2566,128 @@ def run_telegram_qa_on_demand():
                     continue
                 msg = u.get("message", {}) or {}
                 text = str(msg.get("text", "") or "").strip()
-                # Sirf apne chat_id se aaye sawal ka jawab do, dusre ka nahi
                 from_id = str(msg.get("chat", {}).get("id", ""))
                 if chat_id and from_id and from_id != str(chat_id):
+                    done.add(uid)
                     continue
                 if not _tgqa_is_question(text):
                     done.add(uid)
                     continue
-                # Same matrix se jawab - answer_trade_question reuse
                 try:
                     ans = answer_trade_question(text)
-                    reply = f"🤖 *Trade Q&A*\n\nQ: {text}\n\n*{ans.get('headline','')}*\n\nACTION: {ans.get('action','')}\nConfidence: {ans.get('confidence','')}% | {ans.get('symbol','')} {ans.get('strike','')} {ans.get('opt_type','')}\n\n⏰ {ans.get('timing','')}\n\n🎯 Entry: {ans.get('entry','')}\n🛑 SL: {ans.get('sl','')}\n🎯 T1: {ans.get('t1','')}\n🎯 T2: {ans.get('t2','')}\n\nKab badlega: {ans.get('invalidation','')[:150]}"
+                    reply = f"Trade Q&A\n\nQ: {text}\n\n{ans.get('headline','')}\n\nACTION: {ans.get('action','')}\nConfidence: {ans.get('confidence','')}% | {ans.get('symbol','')} {ans.get('strike','')} {ans.get('opt_type','')}\n\nTiming: {ans.get('timing','')}\n\nEntry: {ans.get('entry','')}\nSL: {ans.get('sl','')}\nT1: {ans.get('t1','')}\nT2: {ans.get('t2','')}\n\nKab badlega: {str(ans.get('invalidation',''))[:150]}"
                 except Exception as e:
-                    reply = f"🤖 Trade Q&A fail hua: {str(e)[:100]}. App khol ke Q&A section me dobara pucho."
-                # Telegram pe bhejo - send_telegram_message reuse, par uska time filter exit ko allow karta hai
+                    reply = f"Trade Q&A fail hua: {str(e)[:100]}. App khol ke Q&A section me dobara pucho."
+                # V130: Send ka result CHECK karo. Pehle result dekha hi nahi jata
+                # tha, fail ho ya block ho, sawal done mark ho jata tha, jawab
+                # hamesha ke liye gayab. force=True: ye user ka manga jawab hai,
+                # entry/exit time filter isko nahi rokega.
+                _sent_ok = False
+                _sent_msg = "send function nahi mila"
                 try:
                     if "send_telegram_message" in globals():
-                        send_telegram_message(bot_token, chat_id, reply)
-                except Exception:
-                    pass
-                answered.append({"q": text, "reply": reply[:300]})
-                done.add(uid)
+                        _sr = send_telegram_message(bot_token, chat_id, reply, force=True)
+                        if isinstance(_sr, tuple):
+                            _sent_ok, _sent_msg = bool(_sr[0]), str(_sr[1]) if len(_sr) > 1 else ""
+                        else:
+                            _sent_ok, _sent_msg = bool(_sr), ""
+                except Exception as _se:
+                    _sent_ok, _sent_msg = False, str(_se)[:100]
+                if _sent_ok:
+                    answered.append({"q": text, "reply": reply[:300]})
+                    done.add(uid)
+                else:
+                    failed.append({"q": text, "why": _sent_msg[:120]})
             except Exception:
                 continue
-        _st.session_state["tg_qa_done_ids"] = list(done)[-50:]
-        if max_id is not None:
-            _st.session_state["tg_qa_offset"] = max_id
-        # History
-        hist = _st.session_state.get("tg_qa_history", [])
-        hist.extend(answered)
-        _st.session_state["tg_qa_history"] = hist[-10:]
-        if answered:
+        # Save - fallback me, reload pe na ude
+        try:
+            _v59_ss_set("tg_qa_done_ids", sorted(done)[-100:])
+        except Exception:
+            pass
+        if failed:
+            # Fail wala sawal Telegram pe confirm mat karo, warna udd jayega.
+            # Agle check me dobara try hoga, done wale skip ho jayenge.
+            try:
+                _v59_ss_set("tg_qa_offset", offset)
+            except Exception:
+                pass
+        elif max_id is not None:
+            try:
+                _v59_ss_set("tg_qa_offset", max_id)
+            except Exception:
+                pass
+            # Telegram ko confirm karo ki ye updates ho gaye, warna purane
+            # message baar baar aayenge aur naya sawal peeche atka rahega.
+            try:
+                _tgqa_get_updates(bot_token, offset=max_id, wait_sec=0)
+            except Exception:
+                pass
+        try:
+            hist = list(_v59_ss_get("tg_qa_history", []) or [])
+            hist.extend(answered)
+            _v59_ss_set("tg_qa_history", hist[-10:])
+        except Exception:
+            pass
+        if answered and not failed:
             return {"ok": True, "msg": f"{len(answered)} sawal ka jawab Telegram pe bhej diya.", "answered": answered}
+        if answered and failed:
+            return {"ok": False, "msg": f"{len(answered)} jawab gaya, {len(failed)} fail hua: {failed[0].get('why','')} - agle check me dobara try hoga.", "answered": answered}
+        if failed:
+            return {"ok": False, "msg": f"Jawab Telegram pe nahi gaya: {failed[0].get('why','')} - sawal delete nahi hua, agle check me dobara try hoga.", "answered": []}
         return {"ok": True, "msg": "Naye sawal nahi mile ya sab pehle jawab de diye.", "answered": []}
     except Exception as e:
-        return {"ok": False, "msg": f"Fail: {str(e)[:120]}"}
+        return {"ok": False, "msg": f"Fail: {str(e)[:120]}", "answered": []}
+
+def _v130_tgqa_auto_check():
+    # V130: App khula hai to har 90 sec me 1 baar Telegram check.
+    # Background thread / polling loop NAHI hai, isliye crash wala risk nahi.
+    # Page reload (90/120s timer) pe ye chalega, wahi auto hai.
+    try:
+        if _v59_ss_get("tg_qa_pending", False):
+            return None
+        _now130 = time.time()
+        _last130 = float(_v59_ss_get("tg_qa_last_auto_ts", 0) or 0)
+        if (_now130 - _last130) < 90:
+            return None
+        _v59_ss_set("tg_qa_last_auto_ts", _now130)
+        try:
+            _bt130, _ci130 = get_telegram_keys() if "get_telegram_keys" in globals() else ("", "")
+        except Exception:
+            _bt130, _ci130 = "", ""
+        if not _bt130 or not _ci130:
+            _v59_ss_set("tg_qa_auto_status", "token/chat nahi mila, auto check band hai")
+            return None
+        _res130 = run_telegram_qa_on_demand(auto=True)
+        try:
+            _v59_ss_set("tg_qa_auto_status", f"{datetime.now(IST).strftime('%H:%M:%S')} IST check: {_res130.get('msg','')}")
+        except Exception:
+            pass
+        if _res130.get("answered") or not _res130.get("ok"):
+            _v59_ss_set("tg_qa_last_res", _res130)
+        return _res130
+    except Exception as _e130:
+        try:
+            _v59_ss_set("tg_qa_auto_status", f"auto check fail: {str(_e130)[:80]}")
+        except Exception:
+            pass
+        return None
 
 def render_telegram_qa_panel():
     try:
         import streamlit as _st
         _st.divider()
-        _st.markdown("## 📱 Telegram Q&A - On-Demand (Real-time Nahi)")
-        _st.caption("Telegram me likh de - 'NIFTY CE ya PE?' - fir app khol ke neeche wala button daba de. Tabhi jawab jayega. Bina button ke koi background polling nahi chalegi, isliye app slow nahi hoga.")
-        _st.caption("Limit samajh le: App band hai to Telegram bot turant jawab nahi dega. Turant jawab ke liye alag hamesha-ON server chahiye, jo is Streamlit app me nahi hai. Ye on-demand hi safe tarika hai.")
-        _st.button("📩 Telegram ke Sawal Check Karo + Jawab Bhejo", key="tg_qa_check_btn", on_click=_v128_tgqa_cb)
+        _st.markdown("## Telegram Q&A - Auto Check (V130)")
+        _st.caption("Telegram me likh de - 'NIFTY CE ya PE?' - app khula hai to har 90 sec me khud check karke jawab bhej dega. Button dabana zaruri nahi, button sirf turant check ke liye hai.")
+        _st.caption("Sach wali limit: App band / phone sleep / Streamlit sleep ho to bot jawab nahi dega, kyunki peeche koi hamesha-ON server nahi hai. App kholte hi pending sawal ka jawab chala jayega.")
+        _tg_status130b = _v59_ss_get("tg_qa_auto_status", "")
+        if _tg_status130b:
+            _st.caption(f"Last Auto Check: {_tg_status130b}")
+        _st.button("Telegram ke Sawal Abhi Check Karo + Jawab Bhejo", key="tg_qa_check_btn", on_click=_v128_tgqa_cb)
         # V128: Pending flag callback se, result save - reload pe gayab nahi hoga
         if _v59_ss_get("tg_qa_pending", False):
             _v59_ss_set("tg_qa_pending", False)
-            with _st.spinner("Telegram ke last 5 message check kar raha hu..."):
+            with _st.spinner("Telegram ke naye message check kar raha hu..."):
                 _res128 = run_telegram_qa_on_demand()
             _v59_ss_set("tg_qa_last_res", _res128)
         res = _v59_ss_get("tg_qa_last_res", None)
@@ -2591,12 +2700,12 @@ def render_telegram_qa_panel():
                 _st.write(f"**Q:** {a.get('q')}")
                 _st.caption(a.get("reply", "")[:300])
         # History
-        hist = _st.session_state.get("tg_qa_history", [])
+        hist = _v59_ss_get("tg_qa_history", []) or []
         if hist:
             _st.caption("Pichle Telegram jawab:")
             for h in hist[-3:]:
                 _st.caption(f"Q: {h.get('q','')[:80]}")
-        _st.caption("Test karne ke liye: Telegram me bot ko 'NIFTY me CE lu ya PE?' bhej, fir yahan button daba. 10 sec me jawab aa jayega.")
+        _st.caption("Test: Telegram me bot ko 'NIFTY me CE lu ya PE?' bhej, app khula rakho. 90 sec ke andar jawab khud aa jayega. Turant chahiye to upar wala button dabao.")
     except Exception as e:
         try:
             import streamlit as _st2
@@ -4105,7 +4214,7 @@ def _v128_force_all_cb():
     except Exception: pass
     try: _v59_ss_set('_v128_force_fii', True)
     except Exception: pass
-    try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+    try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0); _v59_ss_set("_v130_macro_last_try", 0); _v59_ss_set("_v130_fii_last_try", 0)
     except Exception: pass
     try: _v81_flash("🔄 Force Refresh - saare cache saaf, sab fresh fetch hoga, thoda time lagega", "info")
     except Exception: pass
@@ -4222,8 +4331,17 @@ def _v129_fast_panels():
             render_market_view_sidebar()
         except Exception:
             pass
-        st.markdown("### ⚡ Fast Panel - Button Yahi Chalega (V129)")
+        st.markdown("### Fast Panel - Button Yahi Chalega (V130)")
         st.caption("Panel chuno, button dabao, jawab yahi upar aayega. Heavy dashboard iske BAAD load hoga, isliye click katega nahi. Ek time pe ek hi panel chalta hai, isliye page fast rahega. Button dabane ke baad 3 min auto-reload band rahega, jawab aaram se padh lo.")
+        # V130: Telegram sawal auto check - har 90 sec me 1 baar, sirf app khula ho tab.
+        # Button dabana zaruri nahi. Sawaal mila to jawab Telegram pe khud jayega.
+        try:
+            _v130_tgqa_auto_check()
+            _tg_status130 = _v59_ss_get("tg_qa_auto_status", "")
+            if _tg_status130:
+                st.caption(f"Telegram Auto Check: {_tg_status130} | App khula rakho, har 90 sec me khud check hoga")
+        except Exception:
+            pass
         _opts129 = ["💬 Trade Q&A", "🎰 Zero to Hero", "🛡️ Bulletproof", "📱 Telegram Q&A", "📊 Market View", "🛟 Hedging Pack", "✖ Band rakho"]
         _sel129 = st.radio("Kaunsa panel kholu?", _opts129, horizontal=True, key="v129_fast_panel")
         if _sel129 == _opts129[0]:
@@ -4504,7 +4622,7 @@ def get_telegram_keys_debug():
 
 
 
-def send_telegram_message(bot_token, chat_id, message):
+def send_telegram_message(bot_token, chat_id, message, force=False):
     """V55.3 SURE-SHOT: Exit alerts ALWAYS go, Entry blocked outside 9:15-3:30 - Bhai ka rule"""
     # ===== V55.3 TIME FILTER - EXIT ALWAYS ALLOWED =====
     try:
@@ -4523,7 +4641,7 @@ def send_telegram_message(bot_token, chat_id, message):
         is_emergency = 'emergency' in ml or '🚨' in message
         
         # Outside market hours check
-        if curr_minutes < market_start or curr_minutes > market_end:
+        if (not force) and curr_minutes < market_start or curr_minutes > market_end:
             is_entry_call = any(x in ml for x in ['entry', 'confirm call', 'trapped', 'breakout', 'option setup', 'high conviction', 'conviction:'])
             # Allow EXIT and EMERGENCY always
             if is_entry_call and not is_exit_alert and not is_emergency and 'test' not in ml:
@@ -4531,7 +4649,7 @@ def send_telegram_message(bot_token, chat_id, message):
                 return False, f"Blocked: Outside market hours {now.strftime('%H:%M IST')} - ENTRY blocked (EXIT allowed)"
         
         # CAS 2.0: After 15:45 block ENTRIES but ALLOW ALL EXIT including emergency (945 = 15:45, pehle comment galat tha)
-        if curr_minutes >= 945:  # 15:45
+        if (not force) and curr_minutes >= 945:  # 15:45
             is_entry = any(x in ml for x in ['entry', 'confirm call', 'trapped sellers', 'breakout']) and 'test' not in ml and not is_exit_alert
             if is_entry and not is_exit_alert and not is_emergency:
                 print(f"BLOCKED Entry after 3:15 PM: {message[:50]}")
@@ -4555,11 +4673,11 @@ def send_telegram_message(bot_token, chat_id, message):
     # Check enabled flags - but EXIT flag check with default True
     try:
         ml = message.lower()
-        if ('entry' in ml or 'confirm call' in ml) and 'test' not in ml:
+        if (not force) and ('entry' in ml or 'confirm call' in ml) and 'test' not in ml:
             if 'tg_entry_enabled' in st.session_state and not st.session_state['tg_entry_enabled']:
                 print(f"Entry disabled by flag")
                 return False, "Entry disabled"
-        if ('exit' in ml or 'sl hit' in ml or 'target' in ml or 'emergency' in ml or '🚨' in message) and 'test' not in ml:
+        if (not force) and ('exit' in ml or 'sl hit' in ml or 'target' in ml or 'emergency' in ml or '🚨' in message) and 'test' not in ml:
             # Check exit flag, default True if not set
             exit_enabled = st.session_state.get('tg_exit_enabled', True)
             if not exit_enabled:
@@ -7748,11 +7866,11 @@ def _v109_clear_section(section="pcr"):
             except Exception: pass
         if _s109 == "fii":
             # V128: Pehle FII refresh kuch saaf hi nahi karta tha, button dead tha
-            try: _v59_ss_set('_v128_force_fii', True)
+            try: _v59_ss_set('_v128_force_fii', True); _v59_ss_set('_v130_fii_last_try', 0)
             except Exception: pass
         if _s109 in ("global", "macro"):
             # V128: Macro cache bina TTL ke hamesha ke liye atka tha
-            try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0)
+            try: _v59_ss_set("_cached_macro_quotes", {}); _v59_ss_set("_cached_macro_quotes_ts", 0); _v59_ss_set("_v130_macro_last_try", 0)
             except Exception: pass
             try:
                 import streamlit as _st128g
@@ -16818,56 +16936,82 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
     def render_index_research_and_prediction(selected_underlying, current_expiry):
         st.markdown(f"## {FLAG_IN} Indian Market Research & Tomorrow Opening Prediction")
         st.caption(f"Cross-Asset Synthesis: Nifty 50 Gap Model {BULLET} FII/DII Institutional Flow {BULLET} Global Radar")
-        # V66 FAST BOOT: Khulte hi macro (12s) + chain (20s) + FII (4s) mat chalao. Pehle placeholder dikhao, LOAD button dabane pe hi fetch hoga. Isliye page 2s me khulega.
+        # V130 AUTO LOAD - LOAD button gate HATAYA.
+        # Jad: Button sirf ek flag set karta tha, flag check page ke bahut neeche
+        # tha. Click ke baad pura script upar se chalta tha, beech me reload /
+        # app reboot ho jaye to flag udd jata tha, wapas wahi placeholder.
+        # Isliye button kaam hi nahi karta lagta tha.
+        # Fix: Gate hi nahi. Section tak pahuncha matlab Global + Prediction
+        # khud load hoga. Upar ka hissa pehle dikh chuka hota hai, cache 120s
+        # hai isliye har reload pe network nahi marega.
+        st.caption("V130 Auto Load ON: Global + Prediction khud load hoga, LOAD button dabana nahi hai. Turant fresh chahiye to neeche REFRESH GLOBAL dabao.")
         try:
-            _v66_loaded = _v59_ss_get("_v66_global_loaded", False)
+            _v59_ss_set("_v66_global_loaded", True)
         except Exception:
-            _v66_loaded = False
-        if not _v66_loaded:
-            st.info("⚡ V66 Fast Boot: Global + Prediction abhi load nahi hua hai, taaki app 2s me khule. Neeche LOAD dabao to 10s me aayega, ya SCAN dabao to uske saath aayega.")
-            # V128: on_click - flag script se pehle set, isi run me load hoga
-            st.button("🌍 LOAD Global + Prediction (10 sec, 1 baar)", key="v66_load_global_btn", use_container_width=True, on_click=_v59_ss_set, args=("_v66_global_loaded", True))
-            # Placeholder - bina network ke, taaki aage ka page atke nahi
-            st.caption("Prediction: SCAN / LOAD ke baad dikhega | PCR: 1.05 (cached) | Global: Not loaded yet")
-            # V128: Yahan RETURN hai. Pehle return nahi tha, isliye LOAD dabao ya na
-            # dabao, neeche macro + FII fetch har run chalta tha aur page atak jata
-            # tha - button ka matlab hi nahi bacha tha, neeche wale panel bhi late hote the.
-            return
+            pass
+        fii_dii_info = {"available": False, "score": 0, "bias": "NEUTRAL"}
         try:
-            _fd79 = _v62_ensure_fii_dii()
+            # V130 throttle: FII na mile to har click pe 10 sec fetch mat maro.
+            # 60 sec me 1 try, REFRESH FII dabao to turant try hoga.
+            _fii_try130 = float(_v59_ss_get("_v130_fii_last_try", 0) or 0)
+            _fii_force130 = bool(_v59_ss_get("_v128_force_fii", False) or _v59_ss_get("_v84_force", False))
+            if isinstance(fii_dii, dict) and fii_dii.get("available") and not _fii_force130:
+                _fd79 = fii_dii
+            elif _fii_force130 or (time.time() - _fii_try130) >= 60:
+                _v59_ss_set("_v130_fii_last_try", time.time())
+                _fd79 = _v62_ensure_fii_dii()
+            else:
+                _fd79 = _v59_ss_get("_v79_last_fii", {})
             if isinstance(_fd79, dict) and _fd79.get("available"):
                 fii_dii_info = _fd79
             else:
-                # Session last-good - pehli baar fetch fail ho to bhi kal ka data dikhao, Awaiting nahi
-                _sess79 = _v59_ss_get("_v79_last_fii", {}) if "_v59_ss_get" in dir() else {}
+                _sess79 = _v59_ss_get("_v79_last_fii", {})
                 if isinstance(_sess79, dict) and _sess79.get("available"):
                     fii_dii_info = _sess79
-                else:
-                    fii_dii_info = {"available": False, "score": 0, "bias": "NEUTRAL"}
-        except Exception:
-            fii_dii_info = {"available": False, "score": 0, "bias": "NEUTRAL"}
-            # Neeche wala Global Radar bhi placeholder ke saath return karenge, poora fetch nahi karenge
-            st.markdown(f"### {GLOBE} Global Macro Cues & Commodity Radar - V66: LOAD dabane pe aayega")
-            st.caption("Global abhi load nahi hua - upar LOAD daba, ya SCAN daba. Khulte hi fetch karne se hi app atak raha tha.")
-            return
-        # V66: LOAD ho chuka hai, ab hi fetch karo - pehle cached, nahi to 1 baar live
+        except Exception as _e130f:
+            # V130: FII fail ho to bhi Global/Prediction rukega nahi.
+            # Pehle yahan return tha, poora section placeholder pe atak jata tha.
+            logging.warning(f"[V130] FII ensure fail, Global phir bhi chalega: {_e130f}")
+        # V130: Macro auto fetch - pehle 120s cache, nahi to 1 baar live.
+        # FAILED wala result cache me mat daalo, warna 120s tak FAILED atka rahega.
         macro_data = {}
         try:
             _cached_macro = _v59_ss_get('_cached_macro_quotes', {}) or {}
             _macro_ts128 = float(_v59_ss_get('_cached_macro_quotes_ts', 0) or 0)
-            if _cached_macro and (time.time() - _macro_ts128) < 120:
+            _macro_age130 = (time.time() - _macro_ts128) if _macro_ts128 else 9999
+            _macro_try130 = float(_v59_ss_get("_v130_macro_last_try", 0) or 0)
+            if _cached_macro and _macro_age130 < 120:
                 macro_data = _cached_macro
+                st.caption(f"Global cache se aaya ({_macro_age130:.0f} sec purana), network nahi mara isliye fast hai.")
+            elif (time.time() - _macro_try130) < 60:
+                # Feed down hai to har click pe 20 sec mat atkao. 60 sec baad
+                # khud try hoga, REFRESH GLOBAL dabao to turant try hoga.
+                macro_data = _cached_macro or {}
+                st.caption(f"Global feed down hai, {60 - int(time.time() - _macro_try130)} sec baad khud dobara try hoga. Turant chahiye to REFRESH GLOBAL dabao.")
             else:
-                macro_data = global_macro_inst.fetch_macro_quotes() if global_macro_inst else {}
-                try:
-                    _v59_ss_set('_cached_macro_quotes', macro_data)
-                    _v59_ss_set('_cached_macro_quotes_ts', time.time())
-                except Exception as _clean_e:
-                    logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
-                    pass
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
-            macro_data = {}
+                _v59_ss_set("_v130_macro_last_try", time.time())
+                with st.spinner("Global auto load ho raha hai, 10-20 sec ruk..."):
+                    _fresh130 = global_macro_inst.fetch_macro_quotes() if global_macro_inst else {}
+                _fresh_n130 = sum(1 for _v130 in (_fresh130 or {}).values() if isinstance(_v130, dict) and _v130.get("price"))
+                if _fresh_n130:
+                    macro_data = _fresh130
+                    try:
+                        _v59_ss_set('_cached_macro_quotes', macro_data)
+                        _v59_ss_set('_cached_macro_quotes_ts', time.time())
+                    except Exception:
+                        pass
+                elif _cached_macro:
+                    macro_data = _cached_macro
+                    st.caption("Global fresh fetch fail hua, purana cache dikha raha hu. Isko LIVE mat samajhna, neeche REFRESH GLOBAL dabao.")
+                else:
+                    macro_data = _fresh130 or {}
+                    st.caption("Global feed abhi nahi aaya, card me FAILED dikhega. Nakli number nahi banaya hai. Page refresh pe khud dobara try hoga.")
+        except Exception as _e130m:
+            logging.warning(f"[V130] Global auto load fail: {_e130m}")
+            try:
+                macro_data = _v59_ss_get('_cached_macro_quotes', {}) or {}
+            except Exception:
+                macro_data = {}
         # V103: Prediction me cached 1.05 ko chupchaap LIVE mat maano. STALE ho to caption me likho.
         pcr_val = 1.05
         _pcr_stale103 = True
@@ -16888,11 +17032,13 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
         except Exception as _clean_e:
             logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
             pcr_val = 1.05
+        # V130: Upar ensure se aaya FII yahan overwrite mat karo. Pehle global
+        # fii_dii khaali ho to session last-good bhi udd jata tha, Awaiting aata tha.
         try:
-            fii_dii_info = fii_dii if isinstance(fii_dii, dict) and fii_dii.get("available") else {"available": False, "score": 0, "bias": "NEUTRAL"}
-        except Exception as _clean_e:
-            logging.warning(f"[CLEANED] bare-except caught: {_clean_e}")
-            fii_dii_info = {"available": False, "fii_net": None, "dii_net": None, "combined": None, "score": 0, "bias": "NEUTRAL", "phase": "Consensus Bias"}
+            if (not isinstance(fii_dii_info, dict) or not fii_dii_info.get("available")) and isinstance(fii_dii, dict) and fii_dii.get("available"):
+                fii_dii_info = fii_dii
+        except Exception:
+            pass
 
         try:
             pred = calculate_indian_market_prediction(macro_data, domestic_pcr=pcr_val, fii_dii_info=fii_dii_info)
