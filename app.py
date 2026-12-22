@@ -322,7 +322,7 @@ def _v59_singleton(fn):
     return _wrap
 _V128_FALLBACK_PREFIXES = ("qa_", "tg_qa_", "zth_", "v126_", "_v66_", "_v81_flash", "bp_view",
     "_cached_macro", "_v128_", "_v65_manual", "_v103_force", "_v105_", "_v109_", "_v84_",
-    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan")
+    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan", "v129_", "mv_")
 def _v59_ss_get(key, default=None):
     # V128: Session me key na mile to fallback dekho (sirf whitelist wale key).
     # Full reload = naya session, pehle LOAD flag / Q&A jawab / scan result sab udd jata tha.
@@ -2385,13 +2385,14 @@ def render_trade_qa_panel():
         _st.caption("Ye wahi Market View wala calculative matrix use karta hai - Trend, Momentum, Volatility, Sentiment, Flow, Day Shape + Permutation. Ek line me pucho, AI fast answer dega, 60 sec tak ka cached view use karega taaki fast rahe.")
         # Quick questions - tap karte hi answer
         _st.caption("**Quick sawal - tap karo:**")
-        qc1, qc2, qc3, qc4 = _st.columns(4)
+        qc1, qc2 = _st.columns(2)  # V129: mobile pe 4 column me button dabta hi nahi tha
         # V128: on_click callback sawal session me likhega. Pehle value=quick tha,
         # key wala widget usko ignore karta hai, isliye sawal box me aata hi nahi tha.
         with qc1:
             _st.button("NIFTY me CE lu ya PE?", key="qa_q1", on_click=_v128_qa_quick_cb, args=("NIFTY me CE lu ya PE?", "NIFTY"))
         with qc2:
             _st.button("Abhi entry lu ya wait karu?", key="qa_q2", on_click=_v128_qa_quick_cb, args=("NIFTY me abhi entry lu ya wait karu?", "NIFTY"))
+        qc3, qc4 = _st.columns(2)
         with qc3:
             _st.button("Kab nikalna hai?", key="qa_q3", on_click=_v128_qa_quick_cb, args=("NIFTY me kab nikalna hai?", "NIFTY"))
         with qc4:
@@ -4061,6 +4062,28 @@ def _v84_do_refresh(section="ticker"):
     except Exception:
         pass
 
+# ===== V129 BUTTON FIX - Click lock + Fast Panel upar =====
+# Jad: Panel page ke sabse neeche the. Button dabate hi pura script upar se
+# chalta tha, heavy dashboard me atakta tha, jawab neeche kabhi dikhta hi nahi
+# tha. Upar se JS auto-reload beech me page uda deta tha.
+# Fix: (1) Panel upar, ek time pe ek hi render. (2) Button dabte hi 3 min
+# auto-reload band. (3) Jawab wahi upar, scroll nahi karna padega.
+def _v129_touch(panel=""):
+    try:
+        _v59_ss_set("v129_click_ts", time.time())
+        _v59_ss_set("v129_click_panel", str(panel or ""))
+    except Exception:
+        pass
+
+def _v129_reload_locked(sec=180):
+    try:
+        if _v59_ss_get("qa_pending_q", "") or _v59_ss_get("tg_qa_pending", False) or _v59_ss_get("zth_pending_sym", "") or _v59_ss_get("v126_pending", False):
+            return True
+        _ts129 = float(_v59_ss_get("v129_click_ts", 0) or 0)
+        return bool(_ts129 and (time.time() - _ts129) < sec)
+    except Exception:
+        return False
+
 # ===== V128 BUTTON CALLBACKS - on_click script se pehle chalta hai =====
 def _v128_pcr_refresh_cb():
     try: _v109_clear_section("pcr")
@@ -4095,6 +4118,7 @@ def _v128_clear_view_cache(symbol="NIFTY"):
     # V128: Market View / Bulletproof refresh - cache saaf, isi run me fresh compute.
     try:
         _sym128 = str(symbol or "NIFTY").upper()
+        _v129_touch("view")
         for _k128 in (f"qa_view_{_sym128}", f"qa_view_ts_{_sym128}", f"bp_view_{_sym128}", f"bp_view_ts_{_sym128}"):
             _v59_ss_set(_k128, None)
             try:
@@ -4113,7 +4137,8 @@ def _v128_qa_quick_cb(question, symbol="NIFTY"):
     except Exception:
         pass
     _v59_ss_set("qa_pending_q", question)
-    _v81_flash(f"💬 Sawal mil gaya: {question} - jawab neeche Trade Q&A me aayega, page load hone de", "info")
+    _v129_touch("qa")
+    _v81_flash(f"💬 Sawal mil gaya: {question} - jawab upar Fast Panel me hi aayega", "info")
 
 def _v128_qa_ask_cb():
     try:
@@ -4122,21 +4147,25 @@ def _v128_qa_ask_cb():
         _q128 = ""
     if _q128:
         _v59_ss_set("qa_pending_q", _q128)
-        _v81_flash(f"💬 Sawal mil gaya: {_q128} - jawab neeche Trade Q&A me aayega, page load hone de", "info")
+        _v129_touch("qa")
+        _v81_flash(f"💬 Sawal mil gaya: {_q128} - jawab upar Fast Panel me hi aayega", "info")
     else:
         _v81_flash("Pehle sawal likho, fir AI se Pucho dabao. Ya upar se quick sawal dabao.", "warning")
 
 def _v128_tgqa_cb():
     _v59_ss_set("tg_qa_pending", True)
-    _v81_flash("📩 Telegram sawal check hoga - result neeche Telegram Q&A me aayega, page load hone de", "info")
+    _v129_touch("tg")
+    _v81_flash("📩 Telegram sawal check hoga - result upar Fast Panel me hi aayega", "info")
 
 def _v128_zth_cb(symbol="NIFTY"):
     _v59_ss_set("zth_pending_sym", str(symbol or "NIFTY").upper())
-    _v81_flash(f"🎰 Zero to Hero scan {symbol} - result neeche scanner me aayega, page load hone de", "info")
+    _v129_touch("zth")
+    _v81_flash(f"🎰 Zero to Hero scan {symbol} - result upar Fast Panel me hi aayega", "info")
 
 def _v128_hedge_cb():
     _v59_ss_set("v126_pending", True)
-    _v81_flash("🛡️ Hedging Pack scan - result neeche Hedging Pack me aayega, page load hone de", "info")
+    _v129_touch("hedge")
+    _v81_flash("🛡️ Hedging Pack scan - result upar Fast Panel me hi aayega", "info")
 
 def _v128_manual_save_cb():
     try:
@@ -4186,6 +4215,38 @@ def _v128_equity_paper_cb(symbol, action_dir, qty, price, sl, t1, t2, holding, r
     except Exception as _e128:
         _v81_flash(f"Equity paper trade fail: {_e128}", "error")
 # ===== END V128 CALLBACKS =====
+# ===== V129 FAST PANEL - Ek time pe ek hi panel, baaki band = page fast =====
+def _v129_fast_panels():
+    try:
+        try:
+            render_market_view_sidebar()
+        except Exception:
+            pass
+        st.markdown("### ⚡ Fast Panel - Button Yahi Chalega (V129)")
+        st.caption("Panel chuno, button dabao, jawab yahi upar aayega. Heavy dashboard iske BAAD load hoga, isliye click katega nahi. Ek time pe ek hi panel chalta hai, isliye page fast rahega. Button dabane ke baad 3 min auto-reload band rahega, jawab aaram se padh lo.")
+        _opts129 = ["💬 Trade Q&A", "🎰 Zero to Hero", "🛡️ Bulletproof", "📱 Telegram Q&A", "📊 Market View", "🛟 Hedging Pack", "✖ Band rakho"]
+        _sel129 = st.radio("Kaunsa panel kholu?", _opts129, horizontal=True, key="v129_fast_panel")
+        if _sel129 == _opts129[0]:
+            render_trade_qa_panel()
+        elif _sel129 == _opts129[1]:
+            render_zero_to_hero_panel()
+        elif _sel129 == _opts129[2]:
+            render_bulletproof_panel("NIFTY")
+        elif _sel129 == _opts129[3]:
+            render_telegram_qa_panel()
+        elif _sel129 == _opts129[4]:
+            render_market_view_panel("NIFTY")
+        elif _sel129 == _opts129[5]:
+            render_hedge_pack_panel("NIFTY")
+        else:
+            st.caption("Fast Panel band hai. Upar se panel chuno, wahi khulega, baaki band rahenge.")
+        st.divider()
+    except Exception as _e129:
+        try:
+            st.warning(f"Fast Panel load nahi hua: {str(_e129)[:140]}")
+        except Exception:
+            pass
+
 
 def _v84_is_stale_text():
     """Last fetch kitna purana hai? 3 min se zyada aur market khula hai to STALE warning dikhao."""
@@ -7549,13 +7610,18 @@ def _v110_location_check(spot, fib, vwap_proxy, put_wall, call_wall, zero_gamma,
             if _s <= _f618: _pts += 1; _reasons.append(f"Fib 61.8 ({_f618:.0f}) ke NEECHE - down trend zinda")
             elif _s > _f618 and _s <= _f382: _reasons.append(f"Fib CHOP zone - WAIT")
             else: _pts -= 1; _reasons.append(f"Fib 61.8 ke UPAR - reversal ka sign")
-        # VWAP proxy
+        # V129: Asli VWAP number aaye to wahi chalega. Pehle dashboard None
+        # bhejta tha, isliye VWAP wala point kabhi milta hi nahi tha aur
+        # location score aadha reh jata tha. True aaye to purana proxy.
         if vwap_proxy:
-            _vp, _pos = _v110_vwap_proxy(fib.get("high"), fib.get("low"), _s)
+            if type(vwap_proxy) in (int, float) and float(vwap_proxy) > 0:
+                _vp = float(vwap_proxy); _vlab = "VWAP"
+            else:
+                _vp, _pos = _v110_vwap_proxy(fib.get("high"), fib.get("low"), _s); _vlab = "VWAP Proxy"
             if _vp:
-                if _want_up and _s >= _vp: _pts += 1; _reasons.append(f"VWAP Proxy ({_vp:.0f}) ke UPAR")
-                elif (not _want_up) and _s <= _vp: _pts += 1; _reasons.append(f"VWAP Proxy ({_vp:.0f}) ke NEECHE - PE ke favour me")
-                else: _reasons.append(f"VWAP Proxy ({_vp:.0f}) ke galat side - WAIT")
+                if _want_up and _s >= _vp: _pts += 1; _reasons.append(f"{_vlab} ({_vp:.0f}) ke UPAR")
+                elif (not _want_up) and _s <= _vp: _pts += 1; _reasons.append(f"{_vlab} ({_vp:.0f}) ke NEECHE - PE ke favour me")
+                else: _reasons.append(f"{_vlab} ({_vp:.0f}) ke galat side - WAIT")
         # Demand: Put Wall / Zero Gamma
         try:
             _pw = float(put_wall or 0); _zg = float(zero_gamma or 0)
@@ -8182,6 +8248,11 @@ def _v102_auto_refresh_timer(interval_sec=60, enabled=True, has_position=False):
     """JS timer se pull-down automatic karo. Returns True agar timer lagaya."""
     try:
         if not enabled: return False
+        # V129: Button abhi dabaya hai to reload band. Pehle timer click ke
+        # beech me page uda deta tha, jawab gayab, button dead lagta tha.
+        try:
+            if _v129_reload_locked(180): return False
+        except Exception: pass
         _iv = int(interval_sec or 60)
         _iv = max(30, min(600, _iv))
         # Trading hours ke bahar slow kar do - 9:15 se pehle / 15:30 ke baad har 60s me reload ka matlab nahi
@@ -8200,7 +8271,7 @@ def _v102_auto_refresh_timer(interval_sec=60, enabled=True, has_position=False):
             # V128: Reload tabhi jab last click/touch/key ko 20s ho gaye ho. Pehle timer
             # script chalte hue ya button dabate hi full reload kar deta tha, neeche
             # wale panel ka click wahi kat jata tha.
-            _js105 = f"<script>(function(){{var iv={_iv*1000};var t0=Date.now();var lastAct=0;function act(){{lastAct=Date.now();}}try{{var d=window.top.document;d.addEventListener('click',act,true);d.addEventListener('touchstart',act,true);d.addEventListener('keydown',act,true);}}catch(e){{}}function chk(){{var now=Date.now();if(now-t0>=iv&&now-lastAct>20000){{try{{window.top.location.reload();}}catch(e1){{try{{window.parent.location.reload();}}catch(e2){{window.location.reload();}}}}}}else{{setTimeout(chk,5000);}}}}setTimeout(chk,iv);}})();</script>"
+            _js105 = f"<script>(function(){{var iv={_iv*1000};var t0=Date.now();var lastAct=0;function act(){{lastAct=Date.now();}}try{{var d=window.top.document;d.addEventListener('click',act,true);d.addEventListener('touchstart',act,true);d.addEventListener('keydown',act,true);}}catch(e){{}}function chk(){{var now=Date.now();if(now-t0>=iv&&now-lastAct>90000){{try{{window.top.location.reload();}}catch(e1){{try{{window.parent.location.reload();}}catch(e2){{window.location.reload();}}}}}}else{{setTimeout(chk,5000);}}}}setTimeout(chk,iv);}})();</script>"
             _comp102.html(_js105, height=0)
             return True
         except Exception:
@@ -13491,7 +13562,16 @@ def analyze_candlesticks_and_volume(df: pd.DataFrame) -> Dict[str, Any]:
             if _ldt.tzinfo is None:
                 _ldt = _ldt.tz_localize(IST)
             _nw = datetime.now(IST)
-            if (_nw - _ldt).total_seconds() < 5*60 and _ldt.date() == _nw.date():
+            # V129: Pehle 5 min hardcode tha. 15m/30m pe forming candle
+            # closed maan li jati thi, pattern adhuri candle pe banta tha.
+            # Ab candle spacing se timeframe nikalta hai.
+            _tf_sec129 = 15*60
+            try:
+                _sp129 = pd.to_datetime(df["datetime"]).diff().dt.total_seconds().tail(5)
+                _sp129 = float(_sp129[_sp129 > 0].median())
+                if _sp129 > 0: _tf_sec129 = _sp129
+            except Exception: pass
+            if (_nw - _ldt).total_seconds() < _tf_sec129 and _ldt.date() == _nw.date():
                 _c_idx, _p_idx = -2, -3
     except Exception:
         pass
@@ -15263,6 +15343,641 @@ DATA:
 
 
 # =====================================================================
+# V129: Hedging Pack ki definitions yahan upar le aaye, taaki Fast Panel se
+# uska button bhi page ke upar hi chale. Logic bilkul wahi purana hai.
+# ===== V126 HEDGING PACK - IRON CONDOR + IRON BUTTERFLY + CREDIT SPREADS + POSITION HEDGE =====
+# V126 (14-Dec-2026): File me pehle condor / butterfly / hedge kuch nahi tha.
+# Naya panel purane code ko chhede bina, ZTH / Bulletproof wale pattern pe hai:
+# - Load pe koi network nahi, sirf SCAN button pe chain + spot fetch
+# - Saare premium LIVE chain se, fake / fallback premium kabhi nahi banega
+# - Saara hisaab PAPER / EDUCATIONAL hai, REAL trading is file me pehle se OFF hai
+# - 4 legs ka combined payoff, max profit / max loss, breakeven, net Greeks sab ek jagah
+# Leg format: {"strike": float, "type": "CE"/"PE", "action": "BUY"/"SELL", "premium": float, "label": str}
+
+def _v126_f(x, d=0.0):
+    try:
+        if x is None or x == "" or (isinstance(x, float) and str(x) == "nan"):
+            return float(d)
+        return float(x)
+    except Exception:
+        return float(d)
+
+def _v126_lot(symbol):
+    try:
+        if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
+            return int(_v126_f(INDEX_METADATA[symbol].get("lot_size", 65), 65))
+    except Exception:
+        pass
+    if symbol == "BANKNIFTY":
+        return 30
+    if symbol == "FINNIFTY":
+        return 60
+    if symbol in ("SENSEX", "BANKEX"):
+        return 10
+    return 65
+
+def _v126_step(symbol):
+    try:
+        if "_zth_strike_step" in globals():
+            return int(_zth_strike_step(symbol))
+    except Exception:
+        pass
+    try:
+        if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
+            return int(_v126_f(INDEX_METADATA[symbol].get("step", 50), 50))
+    except Exception:
+        pass
+    return 50
+
+def _v126_spot(symbol):
+    try:
+        if "get_spot" in globals():
+            _s = get_spot(symbol)
+            if _s and float(_s) > 0:
+                return float(_s)
+    except Exception:
+        pass
+    try:
+        if "_v58_spot_fast" in globals():
+            _s = _v58_spot_fast(symbol)
+            if _s and float(_s) > 0:
+                return float(_s)
+    except Exception:
+        pass
+    try:
+        if "_v104_spot_live" in globals():
+            _r = _v104_spot_live(symbol)
+            if isinstance(_r, dict) and _r.get("price"):
+                return float(_r["price"])
+            if _r and float(_r) > 0:
+                return float(_r)
+    except Exception:
+        pass
+    return 0.0
+
+def _v126_dte(expiry):
+    try:
+        from datetime import datetime as _dt126
+        _e = str(expiry)[:10]
+        _ed = _dt126.strptime(_e, "%Y-%m-%d").date()
+        _today = _dt126.now(IST).date() if "IST" in globals() else _dt126.now().date()
+        return max((_ed - _today).days, 0)
+    except Exception:
+        return 3
+
+def _v126_row_val(row, names, default=0.0):
+    try:
+        for _n in names:
+            if _n in row and row[_n] is not None and str(row[_n]) != "" and str(row[_n]) != "nan":
+                return row[_n]
+    except Exception:
+        pass
+    return default
+
+def _v126_chain_map(symbol, expiry):
+    # Returns ({(strike, type): {"ltp": float, "iv": float, "oi": int}}, err_str)
+    try:
+        _chain = None
+        if "_zth_get_chain_rows" in globals():
+            _chain, _err = _zth_get_chain_rows(symbol, expiry)
+            if _chain is None:
+                return {}, _err or "Chain nahi mila"
+        elif "get_chain" in globals():
+            _res = get_chain(symbol, expiry)
+            _chain = _res[0] if isinstance(_res, tuple) and len(_res) >= 1 else _res
+        if _chain is None or (hasattr(_chain, "empty") and _chain.empty):
+            return {}, "Chain live nahi mila - NSE / proxy dono fail. Fake premium nahi banaunga."
+        _mp = {}
+        try:
+            for _, _r in _chain.iterrows():
+                try:
+                    _strike = _v126_f(_v126_row_val(_r, ["strikePrice", "strike", "Strike"]), 0)
+                    _typ = str(_v126_row_val(_r, ["option_type", "type", "OptionType"], "")).upper()
+                    if _typ not in ("CE", "PE") or _strike <= 0:
+                        continue
+                    _ltp = _v126_f(_v126_row_val(_r, ["lastPrice", "ltp", "LTP", "last_price"], 0), 0)
+                    _iv = _v126_f(_v126_row_val(_r, ["impliedVolatility", "iv", "IV"], 0), 0)
+                    _oi = int(_v126_f(_v126_row_val(_r, ["openInterest", "oi", "OI"], 0), 0))
+                    _mp[(float(_strike), _typ)] = {"ltp": _ltp, "iv": _iv, "oi": _oi}
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return _mp, ""
+    except Exception as _e:
+        return {}, f"Chain fail: {str(_e)[:80]}"
+
+def _v126_leg_premium(chain_map, strike, typ):
+    _d = chain_map.get((float(strike), typ))
+    if not _d:
+        return None
+    _p = _v126_f(_d.get("ltp"), 0)
+    if _p <= 0:
+        return None
+    return _p
+
+def _v126_payoff_points(legs, spot_at_expiry):
+    # 1 lot ke liye points me payoff. BUY = intrinsic - premium, SELL = premium - intrinsic
+    _tot = 0.0
+    for _lg in legs:
+        _st = float(_lg["strike"])
+        _ty = _lg["type"]
+        _pr = float(_lg["premium"])
+        if _ty == "CE":
+            _intr = max(float(spot_at_expiry) - _st, 0.0)
+        else:
+            _intr = max(_st - float(spot_at_expiry), 0.0)
+        if _lg["action"] == "BUY":
+            _tot += (_intr - _pr)
+        else:
+            _tot += (_pr - _intr)
+    return _tot
+
+def _v126_analyse(name, legs, spot, lot, dte, chain_map):
+    # legs me premium hona chahiye, warna None
+    for _lg in legs:
+        if _lg.get("premium") is None or float(_lg["premium"]) <= 0:
+            return None
+    _net_credit_pts = 0.0
+    for _lg in legs:
+        if _lg["action"] == "SELL":
+            _net_credit_pts += float(_lg["premium"])
+        else:
+            _net_credit_pts -= float(_lg["premium"])
+    _is_credit = _net_credit_pts >= 0
+    # Scan payoff - sabse chhote strike se 600 neeche se sabse bade se 600 upar tak
+    _strikes = [float(x["strike"]) for x in legs]
+    _lo = min(_strikes) - 800
+    _hi = max(_strikes) + 800
+    _step = 25
+    _spots = []
+    _pnls = []
+    _s = _lo
+    while _s <= _hi:
+        _p = _v126_payoff_points(legs, _s) * lot
+        _spots.append(float(_s))
+        _pnls.append(float(_p))
+        _s += _step
+    if not _pnls:
+        return None
+    _max_p = max(_pnls)
+    _max_l = min(_pnls)
+    # Breakeven - jahan PnL sign badalta hai
+    _bes = []
+    for _i in range(1, len(_pnls)):
+        if (_pnls[_i - 1] < 0 and _pnls[_i] >= 0) or (_pnls[_i - 1] > 0 and _pnls[_i] <= 0):
+            _bes.append(round((_spots[_i - 1] + _spots[_i]) / 2.0, 0))
+    # Net Greeks - calculate_advanced_greeks se, IV chain se warna 12.8%
+    _nd, _nt, _nv = 0.0, 0.0, 0.0
+    try:
+        for _lg in legs:
+            _iv = 12.8
+            _d = chain_map.get((float(_lg["strike"]), _lg["type"]))
+            if _d and _v126_f(_d.get("iv"), 0) > 0:
+                _iv = _v126_f(_d.get("iv"), 12.8)
+            if "calculate_advanced_greeks" in globals():
+                _g = calculate_advanced_greeks(float(spot), float(_lg["strike"]), max(float(dte), 0.5), 0.07, _iv / 100.0, _lg["type"])
+                _sgn = 1.0 if _lg["action"] == "BUY" else -1.0
+                _nd += _sgn * float(_g.get("delta", 0)) * lot
+                _nt += _sgn * float(_g.get("theta", 0)) * lot
+                _nv += _sgn * float(_g.get("vega", 0)) * lot
+    except Exception:
+        pass
+    return {
+        "name": name, "legs": legs, "net_credit_pts": round(float(_net_credit_pts), 1),
+        "net_credit_rs": round(float(_net_credit_pts) * lot, 0), "is_credit": _is_credit,
+        "max_profit_rs": round(float(_max_p), 0), "max_loss_rs": round(float(-_max_l) if _max_l < 0 else 0.0, 0),
+        "breakevens": _bes, "spots": _spots, "pnls": _pnls,
+        "net_delta": round(float(_nd), 1), "net_theta": round(float(_nt), 1), "net_vega": round(float(_nv), 1),
+    }
+
+def _v126_make_leg(chain_map, strike, typ, action, label=""):
+    _p = _v126_leg_premium(chain_map, strike, typ)
+    return {"strike": float(strike), "type": typ, "action": action, "premium": _p, "label": label or f"{action} {float(strike):.0f} {typ}"}
+
+def _v126_build_pack(symbol, spot, expiry, chain_map, dist_pts, wing_pts):
+    _step = _v126_step(symbol)
+    _lot = _v126_lot(symbol)
+    _dte = _v126_dte(expiry)
+    _atm = round(float(spot) / _step) * _step
+    # Expected Move - ATM straddle se, jo file me pehle se use hota hai
+    _ce_atm = _v126_leg_premium(chain_map, _atm, "CE")
+    _pe_atm = _v126_leg_premium(chain_map, _atm, "PE")
+    _exp_move = round(0.80 * ((_ce_atm or 0) + (_pe_atm or 0)), 0) if (_ce_atm and _pe_atm) else 0
+    _out = {"atm": float(_atm), "lot": _lot, "step": _step, "dte": _dte, "expected_move": _exp_move, "strategies": {}}
+    # 1) IRON CONDOR - SELL OTM Call + BUY door Call, SELL OTM Put + BUY door Put
+    _ic_legs = [
+        _v126_make_leg(chain_map, _atm + dist_pts, "CE", "SELL", "Short Call"),
+        _v126_make_leg(chain_map, _atm + dist_pts + wing_pts, "CE", "BUY", "Long Call - Hedge"),
+        _v126_make_leg(chain_map, _atm - dist_pts, "PE", "SELL", "Short Put"),
+        _v126_make_leg(chain_map, _atm - dist_pts - wing_pts, "PE", "BUY", "Long Put - Hedge"),
+    ]
+    _ic = _v126_analyse("IRON CONDOR", _ic_legs, spot, _lot, _dte, chain_map)
+    if _ic:
+        _ic["desc"] = "Sideways ke liye. Market range me rahe toh credit pura profit. Breakout pe loss capped hai."
+        _ic["entry_rule"] = "Tabhi lena jab Sideways view ho aur Range (Dist) Expected Move se bada ho."
+        _ic["exit_rule"] = "50% credit milte hi book karo. Loss 2x credit ho toh nikal jao. Expiry day pe naya Condor mat lo."
+        _out["strategies"]["IRON CONDOR"] = _ic
+    # 2) IRON BUTTERFLY - ATM pe dono SELL, dono side wing BUY
+    _ib_legs = [
+        _v126_make_leg(chain_map, _atm, "CE", "SELL", "Short ATM Call"),
+        _v126_make_leg(chain_map, _atm, "PE", "SELL", "Short ATM Put"),
+        _v126_make_leg(chain_map, _atm + wing_pts, "CE", "BUY", "Long Call - Hedge"),
+        _v126_make_leg(chain_map, _atm - wing_pts, "PE", "BUY", "Long Put - Hedge"),
+    ]
+    _ib = _v126_analyse("IRON BUTTERFLY", _ib_legs, spot, _lot, _dte, chain_map)
+    if _ib:
+        _ib["desc"] = "Condor ka tight version. ATM ke paas rahe toh zyada credit, par profit wali range chhoti hai."
+        _ib["entry_rule"] = "Bilkul sideways + IV thoda high ho tabhi. Range chhoti hai isliye jaldi nikalna padta hai."
+        _ib["exit_rule"] = "40-50% credit pe book. Spot wing ke paas pahuche toh turant exit, wait mat karo."
+        _out["strategies"]["IRON BUTTERFLY"] = _ib
+    # 3) BULL PUT SPREAD - Halka bullish / sideways-up, Put SELL + neeche Put BUY
+    _bp_legs = [
+        _v126_make_leg(chain_map, _atm - max(dist_pts // 2, _step), "PE", "SELL", "Short Put"),
+        _v126_make_leg(chain_map, _atm - max(dist_pts // 2, _step) - wing_pts, "PE", "BUY", "Long Put - Hedge"),
+    ]
+    _bp = _v126_analyse("BULL PUT SPREAD", _bp_legs, spot, _lot, _dte, chain_map)
+    if _bp:
+        _bp["desc"] = "Halka bullish ke liye. Market upar rahe ya sideways rahe toh credit profit. Neeche gire toh loss capped."
+        _bp["entry_rule"] = "Support ke paas + halka bullish view ho tabhi."
+        _bp["exit_rule"] = "50% credit pe book. Short Put strike ke neeche close ho toh exit."
+        _out["strategies"]["BULL PUT SPREAD"] = _bp
+    # 4) BEAR CALL SPREAD - Halka bearish / sideways-down, Call SELL + upar Call BUY
+    _bc_legs = [
+        _v126_make_leg(chain_map, _atm + max(dist_pts // 2, _step), "CE", "SELL", "Short Call"),
+        _v126_make_leg(chain_map, _atm + max(dist_pts // 2, _step) + wing_pts, "CE", "BUY", "Long Call - Hedge"),
+    ]
+    _bc = _v126_analyse("BEAR CALL SPREAD", _bc_legs, spot, _lot, _dte, chain_map)
+    if _bc:
+        _bc["desc"] = "Halka bearish ke liye. Market neeche rahe ya sideways rahe toh credit profit. Upar bhaage toh loss capped."
+        _bc["entry_rule"] = "Resistance ke paas + halka bearish view ho tabhi."
+        _bc["exit_rule"] = "50% credit pe book. Short Call strike ke upar close ho toh exit."
+        _out["strategies"]["BEAR CALL SPREAD"] = _bc
+    return _out
+
+def _v126_hedge_options(pos_action, pos_type, pos_strike, pos_entry, spot, chain_map, dist_pts, wing_pts, lot, qty_lots, symbol="NIFTY"):
+    # Returns list of {name, legs, desc, combined_max_loss_rs, combined_max_profit_rs, hedge_cost_rs, breakevens}
+    _step = _v126_step(symbol)
+    _atm = round(float(spot) / float(_step)) * float(_step)
+    _opts = []
+    def _mk(strike, typ, action, label):
+        return _v126_make_leg(chain_map, strike, typ, action, label)
+    _orig = {"strike": float(pos_strike), "type": pos_type, "action": pos_action, "premium": float(pos_entry), "label": f"Khuli Position {pos_action} {float(pos_strike):.0f} {pos_type}"}
+    _cands = []
+    if pos_action == "BUY" and pos_type == "CE":
+        _cands = [
+            ("🛡️ Protective PE - Sabse simple hedge", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY")], "Neeche girne pe PE bachayega. Cost = PE premium. Upar ka profit thoda kam hoga."),
+            ("🔒 Collar - PE BUY + Upar CE SELL", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY"), _mk(float(pos_strike) + wing_pts, "CE", "SELL", "Hedge CE SELL")], "PE ki cost CE SELL se kam ho jayegi. Upar ka profit cap ho jayega."),
+            ("📉 Bear Put Spread Hedge", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY"), _mk(_atm - dist_pts - wing_pts, "PE", "SELL", "Hedge PE SELL")], "Sasta hedge. Neeche limited tak bachayega, usse neeche phir loss hoga."),
+        ]
+    elif pos_action == "BUY" and pos_type == "PE":
+        _cands = [
+            ("🛡️ Protective CE - Sabse simple hedge", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY")], "Upar bhaagne pe CE bachayega. Cost = CE premium."),
+            ("🔒 Collar - CE BUY + Neeche PE SELL", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY"), _mk(float(pos_strike) - wing_pts, "PE", "SELL", "Hedge PE SELL")], "CE ki cost PE SELL se kam hogi. Neeche ka profit cap hoga."),
+            ("📈 Bull Call Spread Hedge", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY"), _mk(_atm + dist_pts + wing_pts, "CE", "SELL", "Hedge CE SELL")], "Sasta hedge. Upar limited tak bachayega."),
+        ]
+    elif pos_action == "SELL" and pos_type == "CE":
+        # SHORT ke liye spread hedge GALAT hota hai - BUY + SELL milke upar phir se unlimited kar deta hai. Sirf single BUY hi sahi hedge hai.
+        _cands = [
+            ("🛡️ Upar CE BUY - Short ka stop-loss", [_mk(float(pos_strike) + wing_pts, "CE", "BUY", "Hedge CE BUY")], "Market upar bhaage toh ye BUY wala loss rokega. Ye sabse zaroori hedge hai short ke liye. Max Loss = Wing - Entry + Hedge Cost tak cap ho jayega."),
+        ]
+    elif pos_action == "SELL" and pos_type == "PE":
+        _cands = [
+            ("🛡️ Neeche PE BUY - Short ka stop-loss", [_mk(float(pos_strike) - wing_pts, "PE", "BUY", "Hedge PE BUY")], "Market neeche gire toh ye BUY wala loss rokega. Max Loss Wing tak cap ho jayega."),
+        ]
+    for _name, _hlegs, _desc in _cands:
+        _ok = True
+        for _lg in _hlegs:
+            if _lg.get("premium") is None or float(_lg["premium"]) <= 0:
+                _ok = False
+        if not _ok:
+            continue
+        # Hedge cost per lot (points) - BUY = - , SELL = +
+        _h_cost_pts = 0.0
+        for _lg in _hlegs:
+            _h_cost_pts += float(_lg["premium"]) if _lg["action"] == "SELL" else -float(_lg["premium"])
+        _combined = [_orig] + _hlegs
+        # Scan combined payoff per lot, phir total = per lot * qty_lots
+        _strikes = [float(x["strike"]) for x in _combined]
+        _lo = min(_strikes) - 1000
+        _hi = max(_strikes) + 1000
+        _pnls = []
+        _spots = []
+        _s = _lo
+        while _s <= _hi:
+            _pnls.append(_v126_payoff_points(_combined, _s) * lot * max(int(qty_lots), 1))
+            _spots.append(float(_s))
+            _s += 25
+        if not _pnls:
+            continue
+        _bes = []
+        for _i in range(1, len(_pnls)):
+            if (_pnls[_i - 1] < 0 and _pnls[_i] >= 0) or (_pnls[_i - 1] > 0 and _pnls[_i] <= 0):
+                _bes.append(round((_spots[_i - 1] + _spots[_i]) / 2.0, 0))
+        _orig_max_loss = float(pos_entry) * lot * max(int(qty_lots), 1) if pos_action == "BUY" else 0
+        _opts.append({
+            "name": _name, "legs": _hlegs, "desc": _desc,
+            "hedge_cost_rs": round(float(-_h_cost_pts) * lot * max(int(qty_lots), 1), 0),
+            "hedge_credit_rs": round(float(_h_cost_pts) * lot * max(int(qty_lots), 1), 0) if _h_cost_pts > 0 else 0,
+            "combined_max_loss_rs": round(float(-min(_pnls)) if min(_pnls) < 0 else 0.0, 0),
+            "combined_max_profit_rs": round(float(max(_pnls)), 0),
+            "orig_max_loss_rs": round(float(_orig_max_loss), 0),
+            "breakevens": _bes, "spots": _spots, "pnls": _pnls,
+        })
+    return _opts
+
+def _v126_save_paper(kind, symbol, expiry, lots, summary, legs):
+    try:
+        _old = None
+        if "_v59_ss_get" in globals():
+            _old = _v59_ss_get("v126_paper_log", None)
+        _lst = list(_old) if isinstance(_old, list) else []
+        try:
+            from datetime import datetime as _dt126b
+            _tm = _dt126b.now(IST).strftime("%d %b %H:%M") if "IST" in globals() else _dt126b.now().strftime("%d %b %H:%M")
+        except Exception:
+            _tm = ""
+        _lst.append({"time": _tm, "kind": kind, "symbol": symbol, "expiry": expiry, "lots": lots, "summary": summary, "legs": legs})
+        _lst = _lst[-20:]
+        if "_v59_ss_set" in globals():
+            _v59_ss_set("v126_paper_log", _lst)
+        return True
+    except Exception:
+        return False
+
+def _v126_show_strategy(_st, strat, symbol, expiry, lot, lots, spot):
+    try:
+        _st.markdown(f"### {strat['name']}")
+        _st.caption(strat.get("desc", ""))
+        _c1, _c2, _c3, _c4 = _st.columns(4)
+        with _c1:
+            _st.metric("Net Credit / Lot", f"₹{strat['net_credit_rs']:,.0f} ({strat['net_credit_pts']:+.1f} pts)")
+        with _c2:
+            _st.metric("Max Profit / Lot", f"₹{strat['max_profit_rs']:,.0f}")
+        with _c3:
+            _st.metric("Max Loss / Lot", f"₹{strat['max_loss_rs']:,.0f}")
+        with _c4:
+            _be = ", ".join([f"{b:,.0f}" for b in strat.get("breakevens", [])]) if strat.get("breakevens") else "Range ke andar"
+            _st.metric("Breakeven", _be)
+        _st.write(f"**Net Delta:** {strat.get('net_delta', 0):+.1f} | **Net Theta / din:** {strat.get('net_theta', 0):+.1f} | **Net Vega:** {strat.get('net_vega', 0):+.1f} | **Lots:** {lots} | **Total Max Profit ({lots} lot):** ₹{strat['max_profit_rs'] * lots:,.0f} | **Total Max Loss:** ₹{strat['max_loss_rs'] * lots:,.0f}")
+        _st.write("**Legs - 1 lot ke liye:**")
+        try:
+            import pandas as _pd126
+            _rows = []
+            for _lg in strat["legs"]:
+                _rows.append({"Leg": _lg.get("label", ""), "Strike": f"{_lg['strike']:.0f}", "Type": _lg["type"], "Action": _lg["action"], "Premium": f"₹{float(_lg['premium']):.1f}"})
+            _st.dataframe(_pd126.DataFrame(_rows), use_container_width=True, hide_index=True)
+        except Exception:
+            for _lg in strat["legs"]:
+                _st.write(f"- {_lg.get('label','')} - Premium ₹{float(_lg['premium']):.1f}")
+        _st.write(f"**Entry:** {strat.get('entry_rule','')}")
+        _st.write(f"**Exit:** {strat.get('exit_rule','')}")
+        # Payoff chart
+        try:
+            import pandas as _pd126c
+            _df = _pd126c.DataFrame({"Spot": strat["spots"], "PnL (1 lot)": strat["pnls"]})
+            _st.line_chart(_df.set_index("Spot"), height=180)
+            _st.caption("Chart: Expiry pe Spot kahan gaya toh kitna profit/loss - 1 lot ke liye. Upar wali line profit, neeche wali loss.")
+        except Exception:
+            pass
+        _key = f"v126_paper_{strat['name']}_{symbol}_{expiry}"
+        if _st.button(f"📝 {strat['name']} ko Paper me Save Karo ({lots} lot)", key=_key):
+            _legs_txt = ", ".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in strat["legs"]])
+            _summ = f"Credit ₹{strat['net_credit_rs']:,.0f}/lot | Max Profit ₹{strat['max_profit_rs']:,.0f} | Max Loss ₹{strat['max_loss_rs']:,.0f} | BE {strat.get('breakevens',[])}"
+            if _v126_save_paper(strat["name"], symbol, expiry, lots, _summ, _legs_txt):
+                _st.success(f"Paper me save ho gaya - {strat['name']} | {_legs_txt}")
+            else:
+                _st.warning("Paper save nahi hua, dobara try kar.")
+        # Telegram
+        _tgkey = f"v126_tg_{strat['name']}_{symbol}_{expiry}"
+        if _st.button(f"📩 {strat['name']} Telegram Pe Bhejo", key=_tgkey):
+            try:
+                _bt, _ct = ("", "")
+                if "get_telegram_keys" in globals():
+                    _bt, _ct = get_telegram_keys()
+                if _bt and _ct and "send_telegram_message" in globals():
+                    _legs_txt2 = "\n".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in strat["legs"]])
+                    _msg = f"🛡️ HEDGING - {strat['name']}\n{symbol} Spot {spot:,.0f} | Expiry {expiry} | {lots} lot\n{_legs_txt2}\nNet Credit ₹{strat['net_credit_rs']:,.0f}/lot | Max Profit ₹{strat['max_profit_rs']:,.0f} | Max Loss ₹{strat['max_loss_rs']:,.0f}\nBE: {strat.get('breakevens',[])}\nExit: {strat.get('exit_rule','')}\nPAPER / EDUCATIONAL - Real order nahi hai."
+                    send_telegram_message(_bt, _ct, _msg)
+                    _st.success("Telegram pe bhej diya")
+                else:
+                    _st.warning("Telegram token nahi mila")
+            except Exception as _e:
+                _st.warning(f"Telegram fail: {str(_e)[:80]}")
+    except Exception as _e:
+        try:
+            _st.warning(f"{strat.get('name','Strategy')} dikhane me issue: {str(_e)[:100]}")
+        except Exception:
+            pass
+
+def render_hedge_pack_panel(symbol_default="NIFTY"):
+    try:
+        import streamlit as _st
+        _st.divider()
+        _st.markdown("## 🛡️ Hedging Pack - Iron Condor + Iron Butterfly + Credit Spreads + Position Hedge")
+        _st.caption("Ye directional bet nahi hai. Ye loss ko pehle se cap karne ke liye hai. Saara premium LIVE chain se aayega, fake premium nahi banega. PAPER / EDUCATIONAL - is file me real trading pehle se OFF hai.")
+        _st.warning("⚠️ Hedging ka matlab loss zero nahi hota. Matlab loss pehle se pata hota hai aur bada gap / breakout pe bhi capped rehta hai. Hedge ki cost bhi lagti hai - bina cost dekhe hedge mat lo.")
+        # Top controls
+        _c_sym, _c_exp, _c_bias = _st.columns([1, 1, 1])
+        with _c_sym:
+            _sym = _st.selectbox("Symbol - Hedging", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="v126_symbol")
+        with _c_exp:
+            try:
+                _exps = generate_calendar_expiries(_sym) if "generate_calendar_expiries" in globals() else []
+            except Exception:
+                _exps = []
+            if not _exps:
+                _exps = ["-"]
+            _exp = _st.selectbox("Expiry", _exps, index=0, key="v126_expiry")
+        with _c_bias:
+            _bias = _st.selectbox("Market View - Tera bias kya hai?", ["Sideways - Range me rahega", "Halka Bullish - Upar jayega", "Halka Bearish - Neeche jayega", "Tez Move - Bada breakout aayega"], index=0, key="v126_bias")
+        _c_d, _c_w, _c_l = _st.columns(3)
+        with _c_d:
+            _dist_steps = _st.slider("Distance - ATM se Short Leg kitni door (steps me)", 1, 8, 4, key="v126_dist")
+        with _c_w:
+            _wing_steps = _st.slider("Wing - Short se Hedge Leg kitni door (steps me)", 1, 8, 4, key="v126_wing")
+        with _c_l:
+            _lots = _st.number_input("Kitne lot?", min_value=1, max_value=20, value=1, step=1, key="v126_lots")
+        _st.button("🛡️ Hedging Pack Scan Karo", key="v126_scan_btn", on_click=_v128_hedge_cb)
+        # V128: Pending flag callback se. Last pack save rehta hai, reload pe gayab
+        # nahi hota, 30s baad bina button ke scan dobara nahi chalta.
+        _go = bool(_v59_ss_get("v126_pending", False))
+        if _go:
+            _v59_ss_set("v126_pending", False)
+        _cache_key = f"v126_cache_{_sym}_{_exp}_{_dist_steps}_{_wing_steps}"
+        _ts_key = f"v126_ts_{_sym}_{_exp}"
+        import time as _tm126
+        _now_ts = _tm126.time()
+        _cached_pack128 = _v59_ss_get(_cache_key, None)
+        _use_cache = bool(_cached_pack128) and not _go
+        if not _go and not _cached_pack128:
+            _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
+            # Paper log phir bhi dikha do
+            try:
+                _old_log = _v59_ss_get("v126_paper_log", []) if "_v59_ss_get" in globals() else []
+                if _old_log:
+                    _st.markdown("#### 📝 Pichle Paper Hedging Entries")
+                    for _e in reversed(_old_log[-5:]):
+                        _st.caption(f"{_e.get('time','')} | {_e.get('kind','')} | {_e.get('symbol','')} { _e.get('expiry','')} | {_e.get('lots',1)} lot | {_e.get('summary','')}")
+            except Exception:
+                pass
+            return None
+        if _use_cache:
+            _pack = _cached_pack128
+        else:
+            with _st.spinner("Hedging pack bana raha hu - live chain + spot + Greeks..."):
+                _spot = _v126_spot(_sym)
+                if not _spot or _spot <= 0:
+                    _st.error("Spot live nahi mila. Chain / Spot dono fail hai, isliye fake strikes nahi banaunga. Dobara Scan daba.")
+                    return None
+                _cmap, _cerr = _v126_chain_map(_sym, _exp)
+                if not _cmap:
+                    _st.error(f"Chain nahi mila: {_cerr}")
+                    return None
+                _step = _v126_step(_sym)
+                _pack = _v126_build_pack(_sym, _spot, _exp, _cmap, _dist_steps * _step, _wing_steps * _step)
+                _pack["spot"] = _spot
+                _pack["chain_map"] = _cmap
+                _pack["expiry"] = _exp
+                _pack["symbol"] = _sym
+            _v59_ss_set(_cache_key, _pack)
+            _v59_ss_set(_ts_key, _now_ts)
+        if not _pack or not _pack.get("strategies"):
+            _st.error("Koi strategy nahi bani - kisi leg ka live premium 0 / missing hai. Chain dobara scan kar.")
+            return None
+        _spot = float(_pack.get("spot", 0))
+        _lot = int(_pack.get("lot", _v126_lot(_sym)))
+        _st.write(f"**{_sym}** | Spot **{ _spot:,.0f}** | ATM **{_pack.get('atm',0):,.0f}** | Expiry **{_pack.get('expiry','-')}** | DTE **{_pack.get('dte',0)} din** | Expected Move (Straddle se) **~{_pack.get('expected_move',0):,.0f} pts** | Lot **{_lot}** | Distance **{_dist_steps * _pack.get('step',50):.0f} pts** | Wing **{_wing_steps * _pack.get('step',50):.0f} pts**")
+        # Bias ke hisaab se seedha bol do kaunsi strategy fit hai
+        if "Sideways" in _bias:
+            _st.success("✅ Tera view Sideways hai - Iron Condor / Iron Butterfly sabse fit hai. Credit Spreads tab lena jab halka bias ho.")
+        elif "Bullish" in _bias:
+            _st.info("📈 Halka Bullish hai - Bull Put Spread fit hai. Iron Condor bhi chalega par upar wali side thodi door rakhna.")
+        elif "Bearish" in _bias:
+            _st.info("📉 Halka Bearish hai - Bear Call Spread fit hai. Iron Condor bhi chalega par neeche wali side thodi door rakhna.")
+        else:
+            _st.error("⚠️ Tez Move wala view hai toh Iron Condor / Butterfly MAT LO - breakout pe dono side me loss hoga. Tez move ke liye directional ya Long Condor socho, Condor nahi.")
+        _tab1, _tab2, _tab3, _tab4 = _st.tabs(["🦅 Iron Condor", "🦋 Iron Butterfly", "💰 Credit Spreads", "🛡️ Meri Khuli Position Ka Hedge"])
+        with _tab1:
+            _s = _pack["strategies"].get("IRON CONDOR")
+            if _s:
+                _v126_show_strategy(_st, _s, _sym, _exp, _lot, int(_lots), _spot)
+                if _pack.get("expected_move", 0) > 0:
+                    if _dist_steps * _pack.get("step", 50) >= _pack.get("expected_move", 0):
+                        _st.success(f"Range ({_dist_steps * _pack.get('step',50):.0f}) Expected Move ({_pack.get('expected_move',0):,.0f}) se bada hai - Condor ke liye achha.")
+                    else:
+                        _st.warning(f"Range ({_dist_steps * _pack.get('step',50):.0f}) Expected Move ({_pack.get('expected_move',0):,.0f}) se chhota hai - breakout pe loss hoga. Distance bada kar ya Condor mat le.")
+            else:
+                _st.warning("Iron Condor nahi bana - kisi leg ka premium missing hai.")
+        with _tab2:
+            _s = _pack["strategies"].get("IRON BUTTERFLY")
+            if _s:
+                _v126_show_strategy(_st, _s, _sym, _exp, _lot, int(_lots), _spot)
+            else:
+                _st.warning("Iron Butterfly nahi bana - ATM leg ka premium missing hai.")
+        with _tab3:
+            _s1 = _pack["strategies"].get("BULL PUT SPREAD")
+            _s2 = _pack["strategies"].get("BEAR CALL SPREAD")
+            if _s1:
+                _v126_show_strategy(_st, _s1, _sym, _exp, _lot, int(_lots), _spot)
+            if _s2:
+                _v126_show_strategy(_st, _s2, _sym, _exp, _lot, int(_lots), _spot)
+            if not _s1 and not _s2:
+                _st.warning("Credit spreads nahi bane - leg premium missing hai.")
+        with _tab4:
+            _st.markdown("### 🛡️ Khuli Position Ka Hedge")
+            _st.caption("Yahan tu apni khuli hui CE/PE daalega, aur ye batayega ki usko bachane ke liye kaunsa hedge sasta aur sahi padega, aur hedge ke baad naya max loss kitna bachega.")
+            # Paper portfolio se chuno
+            _port_positions = {}
+            try:
+                if "_v80_get_portfolio" in globals():
+                    _port_positions = _v80_get_portfolio().get("positions", {}) or {}
+            except Exception:
+                _port_positions = {}
+            _pos_labels = ["Manual likhunga - neeche daalo"]
+            _pos_map = {}
+            for _tid, _p in _port_positions.items():
+                try:
+                    _lbl = f"Paper: {_p.get('symbol','')} {_p.get('action','')} {_p.get('strike','')} {_p.get('option_type','')} @ {_p.get('entry_price',0):.1f} | Qty {_p.get('qty',0)}"
+                    _pos_labels.append(_lbl)
+                    _pos_map[_lbl] = _p
+                except Exception:
+                    continue
+            _sel_pos = _st.selectbox("Paper portfolio se khuli position chuno (ho toh)", _pos_labels, key="v126_pos_sel")
+            _c_p1, _c_p2 = _st.columns(2)
+            with _c_p1:
+                _p_action = _st.selectbox("Position - BUY hai ya SELL?", ["BUY", "SELL"], index=0, key="v126_p_action")
+                _p_type = _st.selectbox("CE hai ya PE?", ["CE", "PE"], index=0, key="v126_p_type")
+            with _c_p2:
+                _p_strike = _st.number_input("Khuli position ka Strike", min_value=1000.0, max_value=100000.0, value=float(_pack.get("atm", 25000)), step=50.0, key="v126_p_strike")
+                _p_entry = _st.number_input("Entry Premium (per lot, Rs me)", min_value=0.0, max_value=5000.0, value=50.0, step=1.0, key="v126_p_entry")
+            _p_lots = _st.number_input("Khuli position kitne lot hai?", min_value=1, max_value=20, value=int(_lots), step=1, key="v126_p_lots")
+            # Agar portfolio se chuna toh uske values use karo
+            if _sel_pos in _pos_map:
+                try:
+                    _pp = _pos_map[_sel_pos]
+                    _p_action = str(_pp.get("action", _p_action)).upper()
+                    _p_type = str(_pp.get("option_type", _p_type)).upper()
+                    _p_strike = float(_pp.get("strike", _p_strike))
+                    _p_entry = float(_pp.get("entry_price", _p_entry))
+                    _p_lots = max(1, int(float(_pp.get("qty", _lot)) // max(_lot, 1)))
+                    _st.info(f"Portfolio se liya: {_p_action} {_p_strike:.0f} {_p_type} @ ₹{_p_entry:.1f} | {_p_lots} lot | Symbol {_pp.get('symbol','')}")
+                except Exception:
+                    pass
+            if _st.button("🛡️ Is Position Ka Hedge Nikalo", key="v126_hedge_btn"):
+                _cmap2 = _pack.get("chain_map", {})
+                _step2 = _pack.get("step", 50)
+                _hedges_new128 = _v126_hedge_options(_p_action, _p_type, _p_strike, _p_entry, _spot, _cmap2, _dist_steps * _step2, _wing_steps * _step2, _lot, int(_p_lots), _sym)
+                _v59_ss_set("v126_last_hedges", _hedges_new128)  # V128: save, taaki Paper Save button dabane pe result gayab na ho
+                if not _hedges_new128:
+                    _st.error("Koi hedge nahi bana - hedge legs ka live premium missing hai. Scan dobara daba.")
+            _hedges = _v59_ss_get("v126_last_hedges", None)
+            if _hedges:
+                    _st.write(f"**Khuli Position:** {_p_action} {_p_strike:.0f} {_p_type} @ ₹{_p_entry:.1f} | {_p_lots} lot | Spot {_spot:,.0f}")
+                    if _p_action == "BUY":
+                        _st.write(f"**Bina hedge ke Max Loss:** ₹{_p_entry * _lot * int(_p_lots):,.0f} (pura premium ja sakta hai)")
+                    else:
+                        _st.error("⚠️ SELL wali position me bina hedge ke loss unlimited jaisa ho sakta hai - isliye hedge sabse zaroori hai.")
+                    for _h in _hedges:
+                        _st.markdown(f"#### {_h['name']}")
+                        _st.caption(_h["desc"])
+                        _st.write(f"**Hedge Cost:** ₹{_h['hedge_cost_rs']:,.0f} | **Hedge ke baad Max Loss:** ₹{_h['combined_max_loss_rs']:,.0f} | **Hedge ke baad Max Profit:** ₹{_h['combined_max_profit_rs']:,.0f} | **Naye Breakeven:** {', '.join([f'{b:,.0f}' for b in _h.get('breakevens',[])]) if _h.get('breakevens') else '-'}")
+                        if _p_action == "BUY" and _h["combined_max_loss_rs"] < _p_entry * _lot * int(_p_lots):
+                            _st.success(f"✅ Ye hedge Max Loss ko ₹{_p_entry * _lot * int(_p_lots) - _h['combined_max_loss_rs']:,.0f} tak kam kar raha hai.")
+                        for _lg in _h["legs"]:
+                            _st.write(f"- {_lg.get('label','')} - { _lg['action']} {_lg['strike']:.0f} {_lg['type']} @ ₹{float(_lg['premium']):.1f}")
+                        try:
+                            import pandas as _pd126h
+                            _dfh = _pd126h.DataFrame({"Spot": _h["spots"], "Combined PnL": _h["pnls"]})
+                            _st.line_chart(_dfh.set_index("Spot"), height=160)
+                        except Exception:
+                            pass
+                        _hk = f"v126_hedge_paper_{_h['name'][:12]}_{_p_strike:.0f}"
+                        if _st.button(f"📝 Is Hedge ko Paper me Save Karo", key=_hk):
+                            _ltxt = ", ".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in _h["legs"]])
+                            if _v126_save_paper(f"HEDGE - {_h['name']}", _sym, _exp, int(_p_lots), f"Hedge Cost ₹{_h['hedge_cost_rs']:,.0f} | New Max Loss ₹{_h['combined_max_loss_rs']:,.0f} | Legs: {_ltxt}", _ltxt):
+                                _st.success("Hedge paper me save ho gaya.")
+        # Paper log neeche
+        try:
+            _old_log2 = _v59_ss_get("v126_paper_log", []) if "_v59_ss_get" in globals() else []
+            if _old_log2:
+                _st.markdown("#### 📝 Paper Hedging Log - Aaj ke save kiye hue")
+                for _e in reversed(_old_log2[-8:]):
+                    _st.caption(f"{_e.get('time','')} | {_e.get('kind','')} | {_e.get('symbol','')} {_e.get('expiry','')} | {_e.get('lots',1)} lot | {_e.get('summary','')}")
+        except Exception:
+            pass
+        return _pack
+    except Exception as _e:
+        try:
+            import streamlit as _st2
+            _st2.warning(f"Hedging Pack load nahi hua: {str(_e)[:140]}")
+        except Exception:
+            pass
+        return None
+
+
+
+
 # 21. USER INTERFACE: SIDEBAR, HEALTH BARS & WORKFLOW
 # =====================================================================
 # V6: Lamba title bhi ram kahani ka hissa hai - default chhota title, toggle ON pe lamba
@@ -15383,6 +16098,14 @@ with col_t4:
     _v88_info_card("Risk Circuit Gate", circuit_state, f"Cap: -₹{max_loss_input:,.0f}", value_color="#ef4444" if circuit_state=="TRIGGERED (LOCKED)" else "#ffffff", subtitle_color="#ef4444" if circuit_state=="TRIGGERED (LOCKED)" else "#9e9e9e")
 
 st.divider()
+
+# V129: Fast Panel sabse upar. Button ka jawab yahi milega, heavy
+# dashboard / scan iske baad load hoga.
+try:
+    _v129_fast_panels()
+except Exception:
+    pass
+
 
 # ==============================================================================
 # SEGMENT 1: UNIVERSAL 5,000+ EQUITY STOCK INTELLIGENCE (MULTI-FACTOR ENGINE)
@@ -16448,6 +17171,8 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                         st.caption(f"🔄 Auto Refresh ON - Position hai, isliye har {_iv102}s me page khud reload hoga (pull-down automatic) | Last refresh: {datetime.now(IST).strftime('%H:%M:%S IST')} | Tab khula rakho, phone sleep hone pe timer ruk jayega | Telegram 5 min me 1 baar hi aayega (cooldown hai)")
                     else:
                         st.caption(f"🔄 Auto Refresh ON - Position nahi hai, isliye har 300s (5 min) me refresh hoga - naya Strong Signal check ke liye | Last: {datetime.now(IST).strftime('%H:%M:%S IST')} | Position loge to 60s pe aa jayega")
+                elif _v129_reload_locked(180):
+                    st.caption("⏸️ Auto Refresh abhi ruka hai - tune abhi button dabaya tha, jawab padh le. 3 min baad khud chalega.")
                 else:
                     st.caption("⏸️ Auto Refresh OFF - Timer nahi laga, status badalne ke liye pull-down / REFRESH dabao")
             else:
@@ -16467,7 +17192,9 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                     try:
                         _ldt98 = pd.to_datetime(_df98["datetime"].iloc[-1])
                         if _ldt98.tzinfo is None: _ldt98 = _ldt98.tz_localize(IST)
-                        if (datetime.now(IST) - _ldt98).total_seconds() < 5*60 and _ldt98.date() == datetime.now(IST).date():
+                        # V129: 5 min hardcode hataya. 15m select hai to 15 min
+                        # se chhoti candle forming hai, closed nahi ginni.
+                        if (datetime.now(IST) - _ldt98).total_seconds() < int(tf.get("minutes", 15) or 15)*60 and _ldt98.date() == datetime.now(IST).date():
                             _df98 = _df98.iloc[:-1]
                     except Exception: pass
                 _lc98_dash = []
@@ -16501,7 +17228,20 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                         _vix_now99 = float(_vx99.get("vix", _vx99.get("price", 0)) or 0) if _vx99.get("vix", _vx99.get("price")) else None
                         _vix_chg99 = float(_vx99.get("vix_change", _vx99.get("change", 0)) or 0) if _vx99.get("vix_change", _vx99.get("change")) is not None else None
                 except Exception: pass
+                # V129: Asli Day High/Low aaj ki CLOSED candles se + spot.
+                # Pehle last 30 candle ka H/L ko "Day H/L" bol rahe the.
+                _dh129 = 0.0; _dl129 = 0.0
+                try:
+                    if "datetime" in _df98.columns and len(_df98):
+                        _td129 = _df98[pd.to_datetime(_df98["datetime"]).dt.date == datetime.now(IST).date()]
+                        if len(_td129):
+                            _dh129 = float(_td129["high"].max() or 0); _dl129 = float(_td129["low"].min() or 0)
+                            if spot and float(spot) > 0:
+                                _dh129 = max(_dh129, float(spot)); _dl129 = min(_dl129, float(spot)) if _dl129 > 0 else float(spot)
+                except Exception:
+                    _dh129 = 0.0; _dl129 = 0.0
                 _m98_dash = {
+                    "day_high": _dh129, "day_low": _dl129, "tf_minutes": int(tf.get("minutes", 15) or 15),
                     "last": float(spot or 0) if spot else float(_row98.get("close", 0) or 0) if _row98 is not None else 0,
                     "vwap": float(_row98.get("VWAP", 0) or 0) if _row98 is not None else 0,
                     "ema20": float(_row98.get("EMA20", 0) or 0) if _row98 is not None else 0,
@@ -16518,47 +17258,86 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                     "fii_dii": fii_dii if "fii_dii" in locals() else {}, "macro": macro_quotes if "macro_quotes" in locals() else {}, "macro_quotes": macro_quotes if "macro_quotes" in locals() else {}, "vix_now": _vix_now99, "vix_change": _vix_chg99, "breadth_adv_pct": None,
                 }
             except Exception: _m98_dash = {"last": float(spot or 0), "vwap": 0, "ema20": 0, "support": 0, "resistance": 0, "rsi": 50, "macd_hist": 0, "volume": 0, "avg_volume": 0, "last_candles": [], "pcr": float(pcr or 1.05)}
-            # V110 FOMO GUARD - 1 candle = noise, 2 CLOSED = confirmation. V101 ke upar dikhega, taaki pehle ye padho, phir V101 ka box dekho.
+            # V129 FOMO GUARD - Asli CLOSED candle, asli VWAP, EK hi verdict.
+            # Purani galtiyaan: (1) Candle spot ke tick se banti thi, asli
+            # OHLC se nahi. (2) VWAP None jata tha, point milta hi nahi tha.
+            # (3) Last 30 candle H/L ko Day H/L bola tha. (4) CE aur PE dono
+            # HOLD bolte the. Ab bias vote se ek side favoured, dusri WAIT.
             try:
                 _spot110 = float(_m98_dash.get("last", 0) or spot or 0)
-                # Day High/Low - _m98_dash se ya gex_info se, nahi mila to spot +- 150 (1-Sigma) se Fib banao, jhooth nahi bolenge, label me likhenge
-                _dh110 = float(_m98_dash.get("resistance", 0) or 0); _dl110 = float(_m98_dash.get("support", 0) or 0)
-                if _dh110 <= 0 or _dl110 <= 0 or _dh110 <= _dl110:
+                _tfmin110 = int(_m98_dash.get("tf_minutes", 15) or 15)
+                _dh110 = float(_m98_dash.get("day_high", 0) or 0); _dl110 = float(_m98_dash.get("day_low", 0) or 0)
+                if _dh110 > _dl110 > 0:
+                    _fib_src110 = "Asli Day H/L"
+                else:
+                    _dh110 = float(_m98_dash.get("resistance", 0) or 0); _dl110 = float(_m98_dash.get("support", 0) or 0)
+                    _fib_src110 = "Last 30 Candle H/L (Day H/L nahi mila)"
+                if _dh110 <= _dl110 or _dl110 <= 0:
                     _dh110 = _spot110 + 150; _dl110 = _spot110 - 150; _fib_src110 = "1-Sigma Proxy (H/L nahi mila)"
-                else: _fib_src110 = "Day H/L"
                 _fib110 = _v110_fib_levels(_dh110, _dl110)
-                _closed110, _forming110 = _v110_candle_memory(_spot110, 15)
+                _closed110 = []
+                for _c110 in (_m98_dash.get("last_candles", []) or [])[-2:]:
+                    _o110 = float(_c110.get("open", 0) or 0); _clv110 = float(_c110.get("close", 0) or 0)
+                    _rg110 = max(float(_c110.get("high", 0) or 0) - float(_c110.get("low", 0) or 0), 0.0)
+                    _bd110 = abs(_clv110 - _o110)
+                    _dir110 = "DOJI" if (_rg110 <= 0 or _bd110 < 0.10*_rg110) else ("UP" if _clv110 > _o110 else "DOWN")
+                    _closed110.append({"dir": _dir110, "open": _o110, "close": _clv110})
                 _pw110 = float(gex_info.get("put_wall", 0) or 0) if "gex_info" in locals() else 0
                 _cw110 = float(gex_info.get("call_wall", 0) or 0) if "gex_info" in locals() else 0
                 _zg110 = float(gex_info.get("gamma_flip", 0) or 0) if "gex_info" in locals() else 0
                 _mp110 = float(gex_info.get("max_pain", 0) or 0) if "gex_info" in locals() else 0
-                _bias_down110 = bool(_spot110 < _mp110) if _mp110 > 0 else False
-                # CE ke liye candle + location
+                _vwap110 = float(_m98_dash.get("vwap", 0) or 0)
+                _ema110 = float(_m98_dash.get("ema20", 0) or 0)
                 _c_ce110, _cl_ce110 = _v110_two_candle_check(_closed110, "CE")
-                _l_ce110, _ll_ce110 = _v110_location_check(_spot110, _fib110, None, _pw110, _cw110, _zg110, "CE")
+                _l_ce110, _ll_ce110 = _v110_location_check(_spot110, _fib110, (_vwap110 if _vwap110 > 0 else None), _pw110, _cw110, _zg110, "CE")
                 _c_pe110, _cl_pe110 = _v110_two_candle_check(_closed110, "PE")
-                _l_pe110, _ll_pe110 = _v110_location_check(_spot110, _fib110, None, _pw110, _cw110, _zg110, "PE")
-                _vwap110, _vwap_pos110 = _v110_vwap_proxy(_dh110, _dl110, _spot110)
-                _closed_txt110 = " + ".join([str(c.get("dir","?")) for c in _closed110]) if _closed110 else "Abhi 2 CLOSED candle ka data nahi hai - pehli 2 candle me WAIT hi sahi hai"
-                st.markdown(f"### 🛡️ V110 FOMO Guard - 1 Candle = Noise, 2 CLOSED = Confirmation")
-                st.caption(f"Spot {_spot110:.0f} | Fib ({_fib_src110}): 38.2 {_fib110.get('fib_382',0):.0f} | 50 {_fib110.get('fib_50',0):.0f} | 61.8 {_fib110.get('fib_618',0):.0f} | VWAP Proxy {_vwap110:.0f} ({_vwap_pos110}) | Put Wall {_pw110:.0f} | Call Wall {_cw110:.0f} | Zero-Gamma {_zg110:.0f} | Max Pain {_mp110:.0f} | Last 2 CLOSED: {_closed_txt110} | Forming candle ko ginna hi nahi hai.")
-                # CE line
-                if _c_ce110 == -3 and _l_ce110 < 0:
-                    st.markdown(_v101_box_html("RED", "🔴 V110 CE - EXIT KARO (Real Reversal)", f"2 CLOSED opposite + Fib break | {_cl_ce110} | {_ll_ce110} | Ye NOISE nahi hai."), unsafe_allow_html=True)
-                elif _c_ce110 in (0,1) and _l_ce110 <= 0:
-                    st.markdown(_v101_box_html("YELLOW", "🟡 V110 CE - NOISE CANDLE, FOMO MAT KARO - HOLD KARO", f"1 opposite candle = confirmation nahi | {_cl_ce110} | {_ll_ce110} | SL Entry pe rakho, EXIT mat karo."), unsafe_allow_html=True)
+                _l_pe110, _ll_pe110 = _v110_location_check(_spot110, _fib110, (_vwap110 if _vwap110 > 0 else None), _pw110, _cw110, _zg110, "PE")
+                _vol110 = float(_m98_dash.get("volume", 0) or 0); _avg110 = float(_m98_dash.get("avg_volume", 0) or 0)
+                _vr110 = (_vol110/_avg110) if (_avg110 > 0 and _vol110 > 0) else 0.0
+                _up110 = 0; _dn110 = 0
+                for _lvl110 in (_vwap110, float(_fib110.get("fib_50", 0) or 0), _ema110):
+                    if _lvl110 > 0:
+                        if _spot110 >= _lvl110: _up110 += 1
+                        else: _dn110 += 1
+                _fav110 = "CE" if _up110 > _dn110 else ("PE" if _dn110 > _up110 else "")
+                _opp110 = "PE" if _fav110 == "CE" else "CE"
+                _cf110 = _c_ce110 if _fav110 == "CE" else _c_pe110
+                _lf110 = _l_ce110 if _fav110 == "CE" else _l_pe110
+                _clf110 = _cl_ce110 if _fav110 == "CE" else _cl_pe110
+                _llf110 = _ll_ce110 if _fav110 == "CE" else _ll_pe110
+                _closed_txt110 = " + ".join([str(c.get("dir", "?")) for c in _closed110]) if len(_closed110) == 2 else "2 CLOSED candle ka data nahi hai"
+                _vwap_txt110 = f"{_vwap110:.0f}" if _vwap110 > 0 else "nahi mila"
+                st.markdown("### 🛡️ V129 FOMO Guard - Ek Hi Verdict, Dono HOLD Nahi")
+                st.caption(f"Spot {_spot110:.0f} | {_tfmin110}m ke last 2 CLOSED: {_closed_txt110} (forming candle ginna hi nahi) | Fib ({_fib_src110}): 38.2 {_fib110.get('fib_382',0):.0f} | 50 {_fib110.get('fib_50',0):.0f} | 61.8 {_fib110.get('fib_618',0):.0f} | VWAP {_vwap_txt110} | EMA20 {_ema110:.0f} | Volume {_vr110:.2f}x | Bias vote UP {_up110} - DOWN {_dn110} | Put Wall {_pw110:.0f} | Call Wall {_cw110:.0f} | Zero-Gamma {_zg110:.0f} | Max Pain {_mp110:.0f}")
+                # Ek state, do complementary action: favoured HOLD hai to
+                # opposite NIKALO/WAIT. Dono HOLD kabhi nahi aayega.
+                # Reversal confirm hote hi bias flip ho jata hai, isliye
+                # favoured GREEN ke saath opposite RED EXIT dikhana zaroori hai,
+                # warna CE wale ko PE HOLD dekh ke confusion hoga.
+                if not _fav110:
+                    st.markdown(_v101_box_html("YELLOW", "🟡 WAIT KARO - Dono Side Band", f"Bias vote barabar hai (UP {_up110} - DOWN {_dn110}), market sideways hai. {_cl_ce110} | Naya trade mat lo, jo position hai usme SL hi final hai."), unsafe_allow_html=True)
+                elif _cf110 == -3 and _lf110 < 0 and _vr110 >= 1.2:
+                    st.markdown(_v101_box_html("RED", f"🔴 {_fav110} EXIT KARO - Real Reversal", f"2 CLOSED opposite + Fib/VWAP location break + Volume {_vr110:.2f}x confirm. Ye NOISE nahi hai. {_clf110} | {_llf110}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_opp110} WAIT KARO", f"{_opp110} ka naya trade bina alag signal confirm kiye mat lo."), unsafe_allow_html=True)
+                elif _cf110 == -3 and _lf110 < 0:
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_fav110} HALF NIKALO + BAAKI HOLD KARO", f"2 CLOSED opposite + location break hai, par Volume sirf {_vr110:.2f}x hai, 1.2x confirm nahi. Full EXIT nahi. {_clf110} | {_llf110}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_opp110} WAIT KARO", f"{_opp110} ka naya trade abhi mat lo, volume confirm aane do."), unsafe_allow_html=True)
+                elif _cf110 == -3:
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_fav110} HALF NIKALO + BAAKI HOLD KARO", f"2 CLOSED opposite hai, par location abhi {_fav110} ke favour me hai, ye pullback bhi ho sakta hai. Agla CLOSED decide karega. {_clf110} | {_llf110}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_opp110} WAIT KARO", f"Location confirm nahi hai, naya {_opp110} mat lo."), unsafe_allow_html=True)
+                elif _cf110 in (0, 1):
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_fav110} HOLD KARO - Noise Candle, FOMO Mat Karo", f"1 opposite candle = confirmation nahi. {_clf110} | {_llf110} | SL Entry pe rakho, EXIT mat karo."), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_opp110} WAIT KARO", f"Naya {_opp110} mat lo. {_opp110} position hai to SL hi final hai."), unsafe_allow_html=True)
+                elif _cf110 == 3 and _lf110 >= 0:
+                    st.markdown(_v101_box_html("GREEN", f"🟢 {_fav110} HOLD KARO - Trend Zinda Hai", f"{_clf110} | {_llf110}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("RED", f"🔴 {_opp110} NIKALO / WAIT KARO", f"{_fav110} side confirm hai. {_opp110} position hai to nikalo, naya {_opp110} bilkul mat lo."), unsafe_allow_html=True)
                 else:
-                    st.markdown(_v101_box_html("GREEN", "🟢 V110 CE - HOLD KARO", f"{_cl_ce110} | {_ll_ce110}"), unsafe_allow_html=True)
-                # PE line - market bias ke saath, dono HOLD bug fix
-                if _c_pe110 == -3 and _l_pe110 < 0:
-                    st.markdown(_v101_box_html("RED", "🔴 V110 PE - EXIT KARO (Real Reversal)", f"2 CLOSED opposite + Fib break | {_cl_pe110} | {_ll_pe110}"), unsafe_allow_html=True)
-                elif _c_pe110 in (0,1) and _l_pe110 <= 0:
-                    st.markdown(_v101_box_html("YELLOW", "🟡 V110 PE - NOISE CANDLE, FOMO MAT KARO - HOLD KARO", f"1 opposite = confirmation nahi | {_cl_pe110} | {_ll_pe110} | SL Entry pe rakho."), unsafe_allow_html=True)
-                else:
-                    st.markdown(_v101_box_html("GREEN", "🟢 V110 PE - HOLD KARO", f"{_cl_pe110} | {_ll_pe110} | Market DOWN hai to PE ko priority hai."), unsafe_allow_html=True)
-                st.caption("V110 RULE: Signal tabhi badlega jab 2 CLOSED opposite + Fib 61.8 break + Volume/OI me se 1 confirm ho. 1 candle pe kabhi EXIT nahi hoga. SL hi final hai, HOLD/TRAP bolne pe bhi SL mat hatao.")
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_fav110} HALF NIKALO + BAAKI HOLD KARO", f"Candle aur location ek saath confirm nahi kar rahe. {_clf110} | {_llf110}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", f"🟡 {_opp110} WAIT KARO", f"Naya {_opp110} mat lo."), unsafe_allow_html=True)
+                st.caption(f"Detail: CE candle {_c_ce110} location {_l_ce110} | PE candle {_c_pe110} location {_l_pe110}")
+                st.caption("V129 RULE: EXIT sirf 2 CLOSED opposite + Fib/VWAP location break + Volume 1.2x confirm pe. OI/Premium gate dashboard me neutral hai kyunki yahan chain fetch nahi hota, isliye uske naam pe EXIT nahi hoga. SL hi final hai, HOLD bolne pe bhi SL mat hatao.")
             except Exception as _e110:
-                st.caption(f"V110 FOMO Guard load nahi hua ({_e110}) - V101 wala box hi dekho, EXIT mat karo.")
+                st.caption(f"V129 FOMO Guard load nahi hua ({_e110}) - V101 wala box hi dekho, EXIT mat karo.")
             # V101 LEGEND - Ek hi rule har jagah, taaki colour dekh ke hi samajh aa jaye
             _lg1, _lg2, _lg3 = st.columns(3)
             with _lg1: st.markdown(_v101_box_html("GREEN", "🟢 GREEN = BUY / HOLD KARO", "Naya ho to BUY KARO, Active ho to HOLD KARO - Mat nikalo"), unsafe_allow_html=True)
@@ -16568,7 +17347,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
             with ex1:
                 st.markdown(f"#### {GREEN_CIRCLE} Active Call (CE) - V101 Decision Matrix")
                 try:
-                    _v98ce = calculate_trap_vs_reversal_v100(price=_m98_dash.get("last", 0), vwap=_m98_dash.get("vwap", 0), ema20=_m98_dash.get("ema20", 0), breakout_level=_m98_dash.get("resistance", 0), support=_m98_dash.get("support", 0), resistance=_m98_dash.get("resistance", 0), rsi=_m98_dash.get("rsi", 50), macd_hist=_m98_dash.get("macd_hist", 0), adx=_m98_dash.get("adx", 20), volume=_m98_dash.get("volume", 0), avg_volume=_m98_dash.get("avg_volume", 0), last_candles=_m98_dash.get("last_candles", []), oi_ce_chg=None, oi_pe_chg=None, oi_buildup="", pcr=_m98_dash.get("pcr", 1.05), pcr_prev=None, gex_flip=_m98_dash.get("gamma_flip", 0), max_pain=_m98_dash.get("max_pain", 0), gex_regime=_m98_dash.get("gex_regime", ""), premium_live=None, premium_entry=None, direction="BULLISH", tf_minutes=15, bb_upper=_m98_dash.get("bb_upper", 0), bb_lower=_m98_dash.get("bb_lower", 0), bb_pctb=_m98_dash.get("bb_pctb", None), bb_squeeze=_m98_dash.get("bb_squeeze", False), bb_width=_m98_dash.get("bb_width", 0), atr=_m98_dash.get("atr", 0), ema200=_m98_dash.get("ema200", 0), htf_bullish=_m98_dash.get("htf_bullish", None), fii_net=(_m98_dash.get("fii_dii", {}) or {}).get("fii_net", None), dii_net=(_m98_dash.get("fii_dii", {}) or {}).get("dii_net", None), combined_net=(_m98_dash.get("fii_dii", {}) or {}).get("combined", None), vix_now=_m98_dash.get("vix_now", None), vix_change=_m98_dash.get("vix_change", None), breadth_adv_pct=None, macro=_m98_dash.get("macro", {}), is_opening_candle=_m98_dash.get("is_opening_candle", False))
+                    _v98ce = calculate_trap_vs_reversal_v100(price=_m98_dash.get("last", 0), vwap=_m98_dash.get("vwap", 0), ema20=_m98_dash.get("ema20", 0), breakout_level=_m98_dash.get("resistance", 0), support=_m98_dash.get("support", 0), resistance=_m98_dash.get("resistance", 0), rsi=_m98_dash.get("rsi", 50), macd_hist=_m98_dash.get("macd_hist", 0), adx=_m98_dash.get("adx", 20), volume=_m98_dash.get("volume", 0), avg_volume=_m98_dash.get("avg_volume", 0), last_candles=_m98_dash.get("last_candles", []), oi_ce_chg=None, oi_pe_chg=None, oi_buildup="", pcr=_m98_dash.get("pcr", 1.05), pcr_prev=None, gex_flip=_m98_dash.get("gamma_flip", 0), max_pain=_m98_dash.get("max_pain", 0), gex_regime=_m98_dash.get("gex_regime", ""), premium_live=None, premium_entry=None, direction="BULLISH", tf_minutes=int(_m98_dash.get("tf_minutes", 15) or 15), bb_upper=_m98_dash.get("bb_upper", 0), bb_lower=_m98_dash.get("bb_lower", 0), bb_pctb=_m98_dash.get("bb_pctb", None), bb_squeeze=_m98_dash.get("bb_squeeze", False), bb_width=_m98_dash.get("bb_width", 0), atr=_m98_dash.get("atr", 0), ema200=_m98_dash.get("ema200", 0), htf_bullish=_m98_dash.get("htf_bullish", None), fii_net=(_m98_dash.get("fii_dii", {}) or {}).get("fii_net", None), dii_net=(_m98_dash.get("fii_dii", {}) or {}).get("dii_net", None), combined_net=(_m98_dash.get("fii_dii", {}) or {}).get("combined", None), vix_now=_m98_dash.get("vix_now", None), vix_change=_m98_dash.get("vix_change", None), breadth_adv_pct=None, macro=_m98_dash.get("macro", {}), is_opening_candle=_m98_dash.get("is_opening_candle", False))
                     _tier_ce101 = _v98ce.get("tier", "CAUTION")
                     if _tier_ce101 == "TRAP":
                         st.markdown(_v101_box_html("GREEN", "🟢 HOLD KARO - CE MAT NIKALO", f"TRAP hai | Score {_v98ce.get('score','?')}/14 | {_v98ce.get('label','')} | SL hi invalidation hai"), unsafe_allow_html=True)
@@ -16576,16 +17355,16 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                         st.markdown(_v101_box_html("YELLOW", "🟡 HALF NIKALO + BAAKI HOLD KARO - CE", f"CAUTION | Score {_v98ce.get('score','?')}/14 | {_v98ce.get('action','')}"), unsafe_allow_html=True)
                     else:
                         st.markdown(_v101_box_html("RED", "🔴 SELL KARO - CE NIKALO", f"CONFIRMED EXIT | Score {_v98ce.get('score','?')}/14 | {_v98ce.get('action','')}"), unsafe_allow_html=True)
-                    _gstr98ce = " | ".join([str(g.get("name",""))[:12] + " " + str(g.get("pts")) + "/" + str(g.get("max")) for g in _v98ce.get("gates", [])])
+                    _gstr98ce = " | ".join([str(g.get("name",""))[:12] + " " + str(g.get("pts")) + "/" + str(g.get("max")) for g in _v98ce.get("all_gates", _v98ce.get("gates", []))])
                     st.caption("V101 CE: " + _gstr98ce + " | Score /14 hai")
                     if "DOJI" in str(light1.get("pattern", "")):
                         st.caption("Doji hai - sirf Trail SL to Cost, EXIT nahi.")
                 except Exception as _e98d:
-                    st.markdown(_v101_box_html("GREEN", "🟢 HOLD KARO - CE MAT NIKALO", f"Data kam hai to EXIT nahi - {_e98d}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", "🟡 WAIT KARO - CE Data Kam Hai", f"Data kam hai, naya mat lo, position hai to SL hi final hai - {_e98d}"), unsafe_allow_html=True)
             with ex2:
                 st.markdown(f"#### {RED_CIRCLE} Active Put (PE) - V101 Decision Matrix")
                 try:
-                    _v98pe = calculate_trap_vs_reversal_v100(price=_m98_dash.get("last", 0), vwap=_m98_dash.get("vwap", 0), ema20=_m98_dash.get("ema20", 0), breakout_level=_m98_dash.get("support", 0), support=_m98_dash.get("support", 0), resistance=_m98_dash.get("resistance", 0), rsi=_m98_dash.get("rsi", 50), macd_hist=_m98_dash.get("macd_hist", 0), adx=_m98_dash.get("adx", 20), volume=_m98_dash.get("volume", 0), avg_volume=_m98_dash.get("avg_volume", 0), last_candles=_m98_dash.get("last_candles", []), oi_ce_chg=None, oi_pe_chg=None, oi_buildup="", pcr=_m98_dash.get("pcr", 1.05), pcr_prev=None, gex_flip=_m98_dash.get("gamma_flip", 0), max_pain=_m98_dash.get("max_pain", 0), gex_regime=_m98_dash.get("gex_regime", ""), premium_live=None, premium_entry=None, direction="BEARISH", tf_minutes=15, bb_upper=_m98_dash.get("bb_upper", 0), bb_lower=_m98_dash.get("bb_lower", 0), bb_pctb=_m98_dash.get("bb_pctb", None), bb_squeeze=_m98_dash.get("bb_squeeze", False), bb_width=_m98_dash.get("bb_width", 0), atr=_m98_dash.get("atr", 0), ema200=_m98_dash.get("ema200", 0), htf_bullish=_m98_dash.get("htf_bullish", None), fii_net=(_m98_dash.get("fii_dii", {}) or {}).get("fii_net", None), dii_net=(_m98_dash.get("fii_dii", {}) or {}).get("dii_net", None), combined_net=(_m98_dash.get("fii_dii", {}) or {}).get("combined", None), vix_now=_m98_dash.get("vix_now", None), vix_change=_m98_dash.get("vix_change", None), breadth_adv_pct=None, macro=_m98_dash.get("macro", {}), is_opening_candle=_m98_dash.get("is_opening_candle", False))
+                    _v98pe = calculate_trap_vs_reversal_v100(price=_m98_dash.get("last", 0), vwap=_m98_dash.get("vwap", 0), ema20=_m98_dash.get("ema20", 0), breakout_level=_m98_dash.get("support", 0), support=_m98_dash.get("support", 0), resistance=_m98_dash.get("resistance", 0), rsi=_m98_dash.get("rsi", 50), macd_hist=_m98_dash.get("macd_hist", 0), adx=_m98_dash.get("adx", 20), volume=_m98_dash.get("volume", 0), avg_volume=_m98_dash.get("avg_volume", 0), last_candles=_m98_dash.get("last_candles", []), oi_ce_chg=None, oi_pe_chg=None, oi_buildup="", pcr=_m98_dash.get("pcr", 1.05), pcr_prev=None, gex_flip=_m98_dash.get("gamma_flip", 0), max_pain=_m98_dash.get("max_pain", 0), gex_regime=_m98_dash.get("gex_regime", ""), premium_live=None, premium_entry=None, direction="BEARISH", tf_minutes=int(_m98_dash.get("tf_minutes", 15) or 15), bb_upper=_m98_dash.get("bb_upper", 0), bb_lower=_m98_dash.get("bb_lower", 0), bb_pctb=_m98_dash.get("bb_pctb", None), bb_squeeze=_m98_dash.get("bb_squeeze", False), bb_width=_m98_dash.get("bb_width", 0), atr=_m98_dash.get("atr", 0), ema200=_m98_dash.get("ema200", 0), htf_bullish=_m98_dash.get("htf_bullish", None), fii_net=(_m98_dash.get("fii_dii", {}) or {}).get("fii_net", None), dii_net=(_m98_dash.get("fii_dii", {}) or {}).get("dii_net", None), combined_net=(_m98_dash.get("fii_dii", {}) or {}).get("combined", None), vix_now=_m98_dash.get("vix_now", None), vix_change=_m98_dash.get("vix_change", None), breadth_adv_pct=None, macro=_m98_dash.get("macro", {}), is_opening_candle=_m98_dash.get("is_opening_candle", False))
                     _tier_pe101 = _v98pe.get("tier", "CAUTION")
                     if _tier_pe101 == "TRAP":
                         st.markdown(_v101_box_html("GREEN", "🟢 HOLD KARO - PE MAT NIKALO", f"TRAP hai | Score {_v98pe.get('score','?')}/14 | {_v98pe.get('label','')} | SL hi invalidation hai"), unsafe_allow_html=True)
@@ -16593,10 +17372,10 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                         st.markdown(_v101_box_html("YELLOW", "🟡 HALF NIKALO + BAAKI HOLD KARO - PE", f"CAUTION | Score {_v98pe.get('score','?')}/14 | {_v98pe.get('action','')}"), unsafe_allow_html=True)
                     else:
                         st.markdown(_v101_box_html("RED", "🔴 SELL KARO - PE NIKALO", f"CONFIRMED EXIT | Score {_v98pe.get('score','?')}/14 | {_v98pe.get('action','')}"), unsafe_allow_html=True)
-                    _gstr98pe = " | ".join([str(g.get("name",""))[:12] + " " + str(g.get("pts")) + "/" + str(g.get("max")) for g in _v98pe.get("gates", [])])
+                    _gstr98pe = " | ".join([str(g.get("name",""))[:12] + " " + str(g.get("pts")) + "/" + str(g.get("max")) for g in _v98pe.get("all_gates", _v98pe.get("gates", []))])
                     st.caption("V101 PE: " + _gstr98pe + " | Score /14 hai")
                 except Exception as _e98d2:
-                    st.markdown(_v101_box_html("GREEN", "🟢 HOLD KARO - PE MAT NIKALO", f"Data kam hai to EXIT nahi - {_e98d2}"), unsafe_allow_html=True)
+                    st.markdown(_v101_box_html("YELLOW", "🟡 WAIT KARO - PE Data Kam Hai", f"Data kam hai, naya mat lo, position hai to SL hi final hai - {_e98d2}"), unsafe_allow_html=True)
             # V101 INTELLIGENT: Dono CAUTION ho to ye sabse important signal hai - market sideways hai, naya trade mat lo.
             # Sirf colour badalne se ye samajh nahi aayega, isliye alag se banner hai.
             try:
@@ -16607,6 +17386,12 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                     st.markdown(_v101_box_html("GREEN", "🟢 CE HOLD KARO - PE WALA NIKALO", "CE TRAP hai (HOLD), PE CONFIRMED hai (SELL). Tumhare paas jo hai usi ka action lo, dono ka nahi."), unsafe_allow_html=True)
                 elif _tpe101 == "TRAP" and _tce101 == "CONFIRMED":
                     st.markdown(_v101_box_html("RED", "🔴 PE HOLD KARO - CE WALA NIKALO", "PE TRAP hai (HOLD), CE CONFIRMED hai (SELL). Tumhare paas jo hai usi ka action lo, dono ka nahi."), unsafe_allow_html=True)
+                elif _tce101 == "TRAP" and _tpe101 == "TRAP":
+                    st.markdown(_v101_box_html("YELLOW", "🟡 DONO TRAP = RANGE - NAYA TRADE MAT LO", "Dono side reversal confirm nahi hai, market range me hai. Jo position hai wo HOLD karo, nayi entry mat lo. Upar V129 FOMO Guard ka ek verdict hi final hai."), unsafe_allow_html=True)
+                elif _tce101 == "TRAP" and _tpe101 == "CAUTION":
+                    st.markdown(_v101_box_html("GREEN", "🟢 CE HOLD KARO - PE WAIT KARO", "CE TRAP hai (HOLD), PE sirf CAUTION hai. CE hai to rakho, naya PE mat lo."), unsafe_allow_html=True)
+                elif _tpe101 == "TRAP" and _tce101 == "CAUTION":
+                    st.markdown(_v101_box_html("RED", "🔴 PE HOLD KARO - CE WAIT KARO", "PE TRAP hai (HOLD), CE sirf CAUTION hai. PE hai to rakho, naya CE mat lo."), unsafe_allow_html=True)
             except Exception: pass
             
             # V55.2 NEW: Auto check emergency exit from traffic lights and send Telegram
@@ -16615,7 +17400,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                 if 'paper_portfolio' in st.session_state and st.session_state.paper_portfolio.get("positions"):
                     if light1["status"] == "RED" or light2["status"] == "RED" or light1["status"] == "GREEN" or light2["status"] == "GREEN":
                         st.caption("V100 check chal raha hai - 1 RED light pe EMERGENCY nahi, CORE + BB + VIX (LIVE) - FII/Macro sirf Bias ke baad hi CONFIRMED aayega. TRAP / CAUTION aaye to wahi sahi hai.")
-                        try: auto_check_emergency_exit_from_lights(light1, light2, market=_m98_dash, chain=chain, tf_minutes=15)
+                        try: auto_check_emergency_exit_from_lights(light1, light2, market=_m98_dash, chain=chain, tf_minutes=int(_m98_dash.get("tf_minutes", 15) or 15))
                         except Exception: auto_check_emergency_exit_from_lights(light1, light2)
             except Exception as e:
                 print(f"Emergency exit call error: {e}")
@@ -16959,6 +17744,7 @@ Qty: {st.session_state.get('real_trading_qty_lots', 1)} lots"""
                             _hret_txt = f" | Retrace: {_hret:.0f}%" if _hret is not None else ""
                             _hhtml = f'<div style="background: {_hbg}; color: {_hcol}; padding: 9px 10px; border-radius: 6px; margin-top: 6px; font-size: 14px; font-weight: bold;">{_hl}<br><span style="font-size: 12px; font-weight: normal;">{_hpt}{_hret_txt} | Opposite candle: {_hopp} | Target ke liye {_hcn} candle chahiye</span></div><div style="font-size: 12.5px; margin-top: 5px; line-height: 1.45;"><b>🎯 Target Hit Probability:</b> {_hw1} = <b>{_hp1:.0f}%</b> | {_hw2} = <b>{_hp2:.0f}%</b> | SL se pehle Target = <b>{_hps:.0f}%</b><br><b>🛡️ Pullback Zone:</b> {_hzl:,.0f} - {_hzh:,.0f} | <b>Floor (iske neeche CLOSE = danger):</b> {_hfl:,.0f}<br><b>🧠 FOMO Guard:</b> {_hfomo}<br><b>🚪 Exit Rule:</b> {_hexit}<br><b>Action:</b> {_ha}</div>'
                             st.markdown(_hhtml, unsafe_allow_html=True)
+                            st.caption("⏱️ Ye HOLD box signal banne ke time ka snapshot hai, live nahi hai. Live exit ka final faisla upar V129 FOMO Guard + V101 matrix se lo, is purane box se nahi.")
                             with st.expander("🔍 Hold ka detail - kaunsa factor Healthy / Danger hai"):
                                 st.write("✅ Healthy (hold ke paksh me):")
                                 for _hh in (idea.get("hold_healthy", []) or ["- koi healthy signal nahi"]): st.write(f"- {_hh}")
@@ -17288,675 +18074,11 @@ try:
 except Exception:
     pass
 
-# ===== V115 MARKET VIEW - Main Panel + Sidebar - Auto Start =====
+# V129: Saare panel page ke UPAR Fast Panel me chale gaye. Neeche render karne se
+# button ka jawab heavy dashboard ke baad aata tha, isliye button dead lagta tha.
 try:
-    render_market_view_sidebar()
-except Exception:
-    pass
-try:
-    render_market_view_panel("NIFTY")
-except Exception:
-    pass
-
-# ===== V116 TRADE Q&A - Auto Start =====
-try:
-    render_trade_qa_panel()
-except Exception:
-    pass
-
-# ===== V117 TELEGRAM Q&A - Auto Start (sirf UI, polling nahi) =====
-try:
-    render_telegram_qa_panel()
-except Exception:
-    pass
-
-# ===== V118 BULLETPROOF - Auto Start =====
-try:
-    render_bulletproof_panel("NIFTY")
-except Exception:
-    pass
-
-# ===== V126 HEDGING PACK - IRON CONDOR + IRON BUTTERFLY + CREDIT SPREADS + POSITION HEDGE =====
-# V126 (14-Dec-2026): File me pehle condor / butterfly / hedge kuch nahi tha.
-# Naya panel purane code ko chhede bina, ZTH / Bulletproof wale pattern pe hai:
-# - Load pe koi network nahi, sirf SCAN button pe chain + spot fetch
-# - Saare premium LIVE chain se, fake / fallback premium kabhi nahi banega
-# - Saara hisaab PAPER / EDUCATIONAL hai, REAL trading is file me pehle se OFF hai
-# - 4 legs ka combined payoff, max profit / max loss, breakeven, net Greeks sab ek jagah
-# Leg format: {"strike": float, "type": "CE"/"PE", "action": "BUY"/"SELL", "premium": float, "label": str}
-
-def _v126_f(x, d=0.0):
-    try:
-        if x is None or x == "" or (isinstance(x, float) and str(x) == "nan"):
-            return float(d)
-        return float(x)
-    except Exception:
-        return float(d)
-
-def _v126_lot(symbol):
-    try:
-        if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
-            return int(_v126_f(INDEX_METADATA[symbol].get("lot_size", 65), 65))
-    except Exception:
-        pass
-    if symbol == "BANKNIFTY":
-        return 30
-    if symbol == "FINNIFTY":
-        return 60
-    if symbol in ("SENSEX", "BANKEX"):
-        return 10
-    return 65
-
-def _v126_step(symbol):
-    try:
-        if "_zth_strike_step" in globals():
-            return int(_zth_strike_step(symbol))
-    except Exception:
-        pass
-    try:
-        if "INDEX_METADATA" in globals() and symbol in INDEX_METADATA:
-            return int(_v126_f(INDEX_METADATA[symbol].get("step", 50), 50))
-    except Exception:
-        pass
-    return 50
-
-def _v126_spot(symbol):
-    try:
-        if "get_spot" in globals():
-            _s = get_spot(symbol)
-            if _s and float(_s) > 0:
-                return float(_s)
-    except Exception:
-        pass
-    try:
-        if "_v58_spot_fast" in globals():
-            _s = _v58_spot_fast(symbol)
-            if _s and float(_s) > 0:
-                return float(_s)
-    except Exception:
-        pass
-    try:
-        if "_v104_spot_live" in globals():
-            _r = _v104_spot_live(symbol)
-            if isinstance(_r, dict) and _r.get("price"):
-                return float(_r["price"])
-            if _r and float(_r) > 0:
-                return float(_r)
-    except Exception:
-        pass
-    return 0.0
-
-def _v126_dte(expiry):
-    try:
-        from datetime import datetime as _dt126
-        _e = str(expiry)[:10]
-        _ed = _dt126.strptime(_e, "%Y-%m-%d").date()
-        _today = _dt126.now(IST).date() if "IST" in globals() else _dt126.now().date()
-        return max((_ed - _today).days, 0)
-    except Exception:
-        return 3
-
-def _v126_row_val(row, names, default=0.0):
-    try:
-        for _n in names:
-            if _n in row and row[_n] is not None and str(row[_n]) != "" and str(row[_n]) != "nan":
-                return row[_n]
-    except Exception:
-        pass
-    return default
-
-def _v126_chain_map(symbol, expiry):
-    # Returns ({(strike, type): {"ltp": float, "iv": float, "oi": int}}, err_str)
-    try:
-        _chain = None
-        if "_zth_get_chain_rows" in globals():
-            _chain, _err = _zth_get_chain_rows(symbol, expiry)
-            if _chain is None:
-                return {}, _err or "Chain nahi mila"
-        elif "get_chain" in globals():
-            _res = get_chain(symbol, expiry)
-            _chain = _res[0] if isinstance(_res, tuple) and len(_res) >= 1 else _res
-        if _chain is None or (hasattr(_chain, "empty") and _chain.empty):
-            return {}, "Chain live nahi mila - NSE / proxy dono fail. Fake premium nahi banaunga."
-        _mp = {}
-        try:
-            for _, _r in _chain.iterrows():
-                try:
-                    _strike = _v126_f(_v126_row_val(_r, ["strikePrice", "strike", "Strike"]), 0)
-                    _typ = str(_v126_row_val(_r, ["option_type", "type", "OptionType"], "")).upper()
-                    if _typ not in ("CE", "PE") or _strike <= 0:
-                        continue
-                    _ltp = _v126_f(_v126_row_val(_r, ["lastPrice", "ltp", "LTP", "last_price"], 0), 0)
-                    _iv = _v126_f(_v126_row_val(_r, ["impliedVolatility", "iv", "IV"], 0), 0)
-                    _oi = int(_v126_f(_v126_row_val(_r, ["openInterest", "oi", "OI"], 0), 0))
-                    _mp[(float(_strike), _typ)] = {"ltp": _ltp, "iv": _iv, "oi": _oi}
-                except Exception:
-                    continue
-        except Exception:
-            pass
-        return _mp, ""
-    except Exception as _e:
-        return {}, f"Chain fail: {str(_e)[:80]}"
-
-def _v126_leg_premium(chain_map, strike, typ):
-    _d = chain_map.get((float(strike), typ))
-    if not _d:
-        return None
-    _p = _v126_f(_d.get("ltp"), 0)
-    if _p <= 0:
-        return None
-    return _p
-
-def _v126_payoff_points(legs, spot_at_expiry):
-    # 1 lot ke liye points me payoff. BUY = intrinsic - premium, SELL = premium - intrinsic
-    _tot = 0.0
-    for _lg in legs:
-        _st = float(_lg["strike"])
-        _ty = _lg["type"]
-        _pr = float(_lg["premium"])
-        if _ty == "CE":
-            _intr = max(float(spot_at_expiry) - _st, 0.0)
-        else:
-            _intr = max(_st - float(spot_at_expiry), 0.0)
-        if _lg["action"] == "BUY":
-            _tot += (_intr - _pr)
-        else:
-            _tot += (_pr - _intr)
-    return _tot
-
-def _v126_analyse(name, legs, spot, lot, dte, chain_map):
-    # legs me premium hona chahiye, warna None
-    for _lg in legs:
-        if _lg.get("premium") is None or float(_lg["premium"]) <= 0:
-            return None
-    _net_credit_pts = 0.0
-    for _lg in legs:
-        if _lg["action"] == "SELL":
-            _net_credit_pts += float(_lg["premium"])
-        else:
-            _net_credit_pts -= float(_lg["premium"])
-    _is_credit = _net_credit_pts >= 0
-    # Scan payoff - sabse chhote strike se 600 neeche se sabse bade se 600 upar tak
-    _strikes = [float(x["strike"]) for x in legs]
-    _lo = min(_strikes) - 800
-    _hi = max(_strikes) + 800
-    _step = 25
-    _spots = []
-    _pnls = []
-    _s = _lo
-    while _s <= _hi:
-        _p = _v126_payoff_points(legs, _s) * lot
-        _spots.append(float(_s))
-        _pnls.append(float(_p))
-        _s += _step
-    if not _pnls:
-        return None
-    _max_p = max(_pnls)
-    _max_l = min(_pnls)
-    # Breakeven - jahan PnL sign badalta hai
-    _bes = []
-    for _i in range(1, len(_pnls)):
-        if (_pnls[_i - 1] < 0 and _pnls[_i] >= 0) or (_pnls[_i - 1] > 0 and _pnls[_i] <= 0):
-            _bes.append(round((_spots[_i - 1] + _spots[_i]) / 2.0, 0))
-    # Net Greeks - calculate_advanced_greeks se, IV chain se warna 12.8%
-    _nd, _nt, _nv = 0.0, 0.0, 0.0
-    try:
-        for _lg in legs:
-            _iv = 12.8
-            _d = chain_map.get((float(_lg["strike"]), _lg["type"]))
-            if _d and _v126_f(_d.get("iv"), 0) > 0:
-                _iv = _v126_f(_d.get("iv"), 12.8)
-            if "calculate_advanced_greeks" in globals():
-                _g = calculate_advanced_greeks(float(spot), float(_lg["strike"]), max(float(dte), 0.5), 0.07, _iv / 100.0, _lg["type"])
-                _sgn = 1.0 if _lg["action"] == "BUY" else -1.0
-                _nd += _sgn * float(_g.get("delta", 0)) * lot
-                _nt += _sgn * float(_g.get("theta", 0)) * lot
-                _nv += _sgn * float(_g.get("vega", 0)) * lot
-    except Exception:
-        pass
-    return {
-        "name": name, "legs": legs, "net_credit_pts": round(float(_net_credit_pts), 1),
-        "net_credit_rs": round(float(_net_credit_pts) * lot, 0), "is_credit": _is_credit,
-        "max_profit_rs": round(float(_max_p), 0), "max_loss_rs": round(float(-_max_l) if _max_l < 0 else 0.0, 0),
-        "breakevens": _bes, "spots": _spots, "pnls": _pnls,
-        "net_delta": round(float(_nd), 1), "net_theta": round(float(_nt), 1), "net_vega": round(float(_nv), 1),
-    }
-
-def _v126_make_leg(chain_map, strike, typ, action, label=""):
-    _p = _v126_leg_premium(chain_map, strike, typ)
-    return {"strike": float(strike), "type": typ, "action": action, "premium": _p, "label": label or f"{action} {float(strike):.0f} {typ}"}
-
-def _v126_build_pack(symbol, spot, expiry, chain_map, dist_pts, wing_pts):
-    _step = _v126_step(symbol)
-    _lot = _v126_lot(symbol)
-    _dte = _v126_dte(expiry)
-    _atm = round(float(spot) / _step) * _step
-    # Expected Move - ATM straddle se, jo file me pehle se use hota hai
-    _ce_atm = _v126_leg_premium(chain_map, _atm, "CE")
-    _pe_atm = _v126_leg_premium(chain_map, _atm, "PE")
-    _exp_move = round(0.80 * ((_ce_atm or 0) + (_pe_atm or 0)), 0) if (_ce_atm and _pe_atm) else 0
-    _out = {"atm": float(_atm), "lot": _lot, "step": _step, "dte": _dte, "expected_move": _exp_move, "strategies": {}}
-    # 1) IRON CONDOR - SELL OTM Call + BUY door Call, SELL OTM Put + BUY door Put
-    _ic_legs = [
-        _v126_make_leg(chain_map, _atm + dist_pts, "CE", "SELL", "Short Call"),
-        _v126_make_leg(chain_map, _atm + dist_pts + wing_pts, "CE", "BUY", "Long Call - Hedge"),
-        _v126_make_leg(chain_map, _atm - dist_pts, "PE", "SELL", "Short Put"),
-        _v126_make_leg(chain_map, _atm - dist_pts - wing_pts, "PE", "BUY", "Long Put - Hedge"),
-    ]
-    _ic = _v126_analyse("IRON CONDOR", _ic_legs, spot, _lot, _dte, chain_map)
-    if _ic:
-        _ic["desc"] = "Sideways ke liye. Market range me rahe toh credit pura profit. Breakout pe loss capped hai."
-        _ic["entry_rule"] = "Tabhi lena jab Sideways view ho aur Range (Dist) Expected Move se bada ho."
-        _ic["exit_rule"] = "50% credit milte hi book karo. Loss 2x credit ho toh nikal jao. Expiry day pe naya Condor mat lo."
-        _out["strategies"]["IRON CONDOR"] = _ic
-    # 2) IRON BUTTERFLY - ATM pe dono SELL, dono side wing BUY
-    _ib_legs = [
-        _v126_make_leg(chain_map, _atm, "CE", "SELL", "Short ATM Call"),
-        _v126_make_leg(chain_map, _atm, "PE", "SELL", "Short ATM Put"),
-        _v126_make_leg(chain_map, _atm + wing_pts, "CE", "BUY", "Long Call - Hedge"),
-        _v126_make_leg(chain_map, _atm - wing_pts, "PE", "BUY", "Long Put - Hedge"),
-    ]
-    _ib = _v126_analyse("IRON BUTTERFLY", _ib_legs, spot, _lot, _dte, chain_map)
-    if _ib:
-        _ib["desc"] = "Condor ka tight version. ATM ke paas rahe toh zyada credit, par profit wali range chhoti hai."
-        _ib["entry_rule"] = "Bilkul sideways + IV thoda high ho tabhi. Range chhoti hai isliye jaldi nikalna padta hai."
-        _ib["exit_rule"] = "40-50% credit pe book. Spot wing ke paas pahuche toh turant exit, wait mat karo."
-        _out["strategies"]["IRON BUTTERFLY"] = _ib
-    # 3) BULL PUT SPREAD - Halka bullish / sideways-up, Put SELL + neeche Put BUY
-    _bp_legs = [
-        _v126_make_leg(chain_map, _atm - max(dist_pts // 2, _step), "PE", "SELL", "Short Put"),
-        _v126_make_leg(chain_map, _atm - max(dist_pts // 2, _step) - wing_pts, "PE", "BUY", "Long Put - Hedge"),
-    ]
-    _bp = _v126_analyse("BULL PUT SPREAD", _bp_legs, spot, _lot, _dte, chain_map)
-    if _bp:
-        _bp["desc"] = "Halka bullish ke liye. Market upar rahe ya sideways rahe toh credit profit. Neeche gire toh loss capped."
-        _bp["entry_rule"] = "Support ke paas + halka bullish view ho tabhi."
-        _bp["exit_rule"] = "50% credit pe book. Short Put strike ke neeche close ho toh exit."
-        _out["strategies"]["BULL PUT SPREAD"] = _bp
-    # 4) BEAR CALL SPREAD - Halka bearish / sideways-down, Call SELL + upar Call BUY
-    _bc_legs = [
-        _v126_make_leg(chain_map, _atm + max(dist_pts // 2, _step), "CE", "SELL", "Short Call"),
-        _v126_make_leg(chain_map, _atm + max(dist_pts // 2, _step) + wing_pts, "CE", "BUY", "Long Call - Hedge"),
-    ]
-    _bc = _v126_analyse("BEAR CALL SPREAD", _bc_legs, spot, _lot, _dte, chain_map)
-    if _bc:
-        _bc["desc"] = "Halka bearish ke liye. Market neeche rahe ya sideways rahe toh credit profit. Upar bhaage toh loss capped."
-        _bc["entry_rule"] = "Resistance ke paas + halka bearish view ho tabhi."
-        _bc["exit_rule"] = "50% credit pe book. Short Call strike ke upar close ho toh exit."
-        _out["strategies"]["BEAR CALL SPREAD"] = _bc
-    return _out
-
-def _v126_hedge_options(pos_action, pos_type, pos_strike, pos_entry, spot, chain_map, dist_pts, wing_pts, lot, qty_lots, symbol="NIFTY"):
-    # Returns list of {name, legs, desc, combined_max_loss_rs, combined_max_profit_rs, hedge_cost_rs, breakevens}
-    _step = _v126_step(symbol)
-    _atm = round(float(spot) / float(_step)) * float(_step)
-    _opts = []
-    def _mk(strike, typ, action, label):
-        return _v126_make_leg(chain_map, strike, typ, action, label)
-    _orig = {"strike": float(pos_strike), "type": pos_type, "action": pos_action, "premium": float(pos_entry), "label": f"Khuli Position {pos_action} {float(pos_strike):.0f} {pos_type}"}
-    _cands = []
-    if pos_action == "BUY" and pos_type == "CE":
-        _cands = [
-            ("🛡️ Protective PE - Sabse simple hedge", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY")], "Neeche girne pe PE bachayega. Cost = PE premium. Upar ka profit thoda kam hoga."),
-            ("🔒 Collar - PE BUY + Upar CE SELL", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY"), _mk(float(pos_strike) + wing_pts, "CE", "SELL", "Hedge CE SELL")], "PE ki cost CE SELL se kam ho jayegi. Upar ka profit cap ho jayega."),
-            ("📉 Bear Put Spread Hedge", [_mk(_atm - dist_pts, "PE", "BUY", "Hedge PE BUY"), _mk(_atm - dist_pts - wing_pts, "PE", "SELL", "Hedge PE SELL")], "Sasta hedge. Neeche limited tak bachayega, usse neeche phir loss hoga."),
-        ]
-    elif pos_action == "BUY" and pos_type == "PE":
-        _cands = [
-            ("🛡️ Protective CE - Sabse simple hedge", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY")], "Upar bhaagne pe CE bachayega. Cost = CE premium."),
-            ("🔒 Collar - CE BUY + Neeche PE SELL", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY"), _mk(float(pos_strike) - wing_pts, "PE", "SELL", "Hedge PE SELL")], "CE ki cost PE SELL se kam hogi. Neeche ka profit cap hoga."),
-            ("📈 Bull Call Spread Hedge", [_mk(_atm + dist_pts, "CE", "BUY", "Hedge CE BUY"), _mk(_atm + dist_pts + wing_pts, "CE", "SELL", "Hedge CE SELL")], "Sasta hedge. Upar limited tak bachayega."),
-        ]
-    elif pos_action == "SELL" and pos_type == "CE":
-        # SHORT ke liye spread hedge GALAT hota hai - BUY + SELL milke upar phir se unlimited kar deta hai. Sirf single BUY hi sahi hedge hai.
-        _cands = [
-            ("🛡️ Upar CE BUY - Short ka stop-loss", [_mk(float(pos_strike) + wing_pts, "CE", "BUY", "Hedge CE BUY")], "Market upar bhaage toh ye BUY wala loss rokega. Ye sabse zaroori hedge hai short ke liye. Max Loss = Wing - Entry + Hedge Cost tak cap ho jayega."),
-        ]
-    elif pos_action == "SELL" and pos_type == "PE":
-        _cands = [
-            ("🛡️ Neeche PE BUY - Short ka stop-loss", [_mk(float(pos_strike) - wing_pts, "PE", "BUY", "Hedge PE BUY")], "Market neeche gire toh ye BUY wala loss rokega. Max Loss Wing tak cap ho jayega."),
-        ]
-    for _name, _hlegs, _desc in _cands:
-        _ok = True
-        for _lg in _hlegs:
-            if _lg.get("premium") is None or float(_lg["premium"]) <= 0:
-                _ok = False
-        if not _ok:
-            continue
-        # Hedge cost per lot (points) - BUY = - , SELL = +
-        _h_cost_pts = 0.0
-        for _lg in _hlegs:
-            _h_cost_pts += float(_lg["premium"]) if _lg["action"] == "SELL" else -float(_lg["premium"])
-        _combined = [_orig] + _hlegs
-        # Scan combined payoff per lot, phir total = per lot * qty_lots
-        _strikes = [float(x["strike"]) for x in _combined]
-        _lo = min(_strikes) - 1000
-        _hi = max(_strikes) + 1000
-        _pnls = []
-        _spots = []
-        _s = _lo
-        while _s <= _hi:
-            _pnls.append(_v126_payoff_points(_combined, _s) * lot * max(int(qty_lots), 1))
-            _spots.append(float(_s))
-            _s += 25
-        if not _pnls:
-            continue
-        _bes = []
-        for _i in range(1, len(_pnls)):
-            if (_pnls[_i - 1] < 0 and _pnls[_i] >= 0) or (_pnls[_i - 1] > 0 and _pnls[_i] <= 0):
-                _bes.append(round((_spots[_i - 1] + _spots[_i]) / 2.0, 0))
-        _orig_max_loss = float(pos_entry) * lot * max(int(qty_lots), 1) if pos_action == "BUY" else 0
-        _opts.append({
-            "name": _name, "legs": _hlegs, "desc": _desc,
-            "hedge_cost_rs": round(float(-_h_cost_pts) * lot * max(int(qty_lots), 1), 0),
-            "hedge_credit_rs": round(float(_h_cost_pts) * lot * max(int(qty_lots), 1), 0) if _h_cost_pts > 0 else 0,
-            "combined_max_loss_rs": round(float(-min(_pnls)) if min(_pnls) < 0 else 0.0, 0),
-            "combined_max_profit_rs": round(float(max(_pnls)), 0),
-            "orig_max_loss_rs": round(float(_orig_max_loss), 0),
-            "breakevens": _bes, "spots": _spots, "pnls": _pnls,
-        })
-    return _opts
-
-def _v126_save_paper(kind, symbol, expiry, lots, summary, legs):
-    try:
-        _old = None
-        if "_v59_ss_get" in globals():
-            _old = _v59_ss_get("v126_paper_log", None)
-        _lst = list(_old) if isinstance(_old, list) else []
-        try:
-            from datetime import datetime as _dt126b
-            _tm = _dt126b.now(IST).strftime("%d %b %H:%M") if "IST" in globals() else _dt126b.now().strftime("%d %b %H:%M")
-        except Exception:
-            _tm = ""
-        _lst.append({"time": _tm, "kind": kind, "symbol": symbol, "expiry": expiry, "lots": lots, "summary": summary, "legs": legs})
-        _lst = _lst[-20:]
-        if "_v59_ss_set" in globals():
-            _v59_ss_set("v126_paper_log", _lst)
-        return True
-    except Exception:
-        return False
-
-def _v126_show_strategy(_st, strat, symbol, expiry, lot, lots, spot):
-    try:
-        _st.markdown(f"### {strat['name']}")
-        _st.caption(strat.get("desc", ""))
-        _c1, _c2, _c3, _c4 = _st.columns(4)
-        with _c1:
-            _st.metric("Net Credit / Lot", f"₹{strat['net_credit_rs']:,.0f} ({strat['net_credit_pts']:+.1f} pts)")
-        with _c2:
-            _st.metric("Max Profit / Lot", f"₹{strat['max_profit_rs']:,.0f}")
-        with _c3:
-            _st.metric("Max Loss / Lot", f"₹{strat['max_loss_rs']:,.0f}")
-        with _c4:
-            _be = ", ".join([f"{b:,.0f}" for b in strat.get("breakevens", [])]) if strat.get("breakevens") else "Range ke andar"
-            _st.metric("Breakeven", _be)
-        _st.write(f"**Net Delta:** {strat.get('net_delta', 0):+.1f} | **Net Theta / din:** {strat.get('net_theta', 0):+.1f} | **Net Vega:** {strat.get('net_vega', 0):+.1f} | **Lots:** {lots} | **Total Max Profit ({lots} lot):** ₹{strat['max_profit_rs'] * lots:,.0f} | **Total Max Loss:** ₹{strat['max_loss_rs'] * lots:,.0f}")
-        _st.write("**Legs - 1 lot ke liye:**")
-        try:
-            import pandas as _pd126
-            _rows = []
-            for _lg in strat["legs"]:
-                _rows.append({"Leg": _lg.get("label", ""), "Strike": f"{_lg['strike']:.0f}", "Type": _lg["type"], "Action": _lg["action"], "Premium": f"₹{float(_lg['premium']):.1f}"})
-            _st.dataframe(_pd126.DataFrame(_rows), use_container_width=True, hide_index=True)
-        except Exception:
-            for _lg in strat["legs"]:
-                _st.write(f"- {_lg.get('label','')} - Premium ₹{float(_lg['premium']):.1f}")
-        _st.write(f"**Entry:** {strat.get('entry_rule','')}")
-        _st.write(f"**Exit:** {strat.get('exit_rule','')}")
-        # Payoff chart
-        try:
-            import pandas as _pd126c
-            _df = _pd126c.DataFrame({"Spot": strat["spots"], "PnL (1 lot)": strat["pnls"]})
-            _st.line_chart(_df.set_index("Spot"), height=180)
-            _st.caption("Chart: Expiry pe Spot kahan gaya toh kitna profit/loss - 1 lot ke liye. Upar wali line profit, neeche wali loss.")
-        except Exception:
-            pass
-        _key = f"v126_paper_{strat['name']}_{symbol}_{expiry}"
-        if _st.button(f"📝 {strat['name']} ko Paper me Save Karo ({lots} lot)", key=_key):
-            _legs_txt = ", ".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in strat["legs"]])
-            _summ = f"Credit ₹{strat['net_credit_rs']:,.0f}/lot | Max Profit ₹{strat['max_profit_rs']:,.0f} | Max Loss ₹{strat['max_loss_rs']:,.0f} | BE {strat.get('breakevens',[])}"
-            if _v126_save_paper(strat["name"], symbol, expiry, lots, _summ, _legs_txt):
-                _st.success(f"Paper me save ho gaya - {strat['name']} | {_legs_txt}")
-            else:
-                _st.warning("Paper save nahi hua, dobara try kar.")
-        # Telegram
-        _tgkey = f"v126_tg_{strat['name']}_{symbol}_{expiry}"
-        if _st.button(f"📩 {strat['name']} Telegram Pe Bhejo", key=_tgkey):
-            try:
-                _bt, _ct = ("", "")
-                if "get_telegram_keys" in globals():
-                    _bt, _ct = get_telegram_keys()
-                if _bt and _ct and "send_telegram_message" in globals():
-                    _legs_txt2 = "\n".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in strat["legs"]])
-                    _msg = f"🛡️ HEDGING - {strat['name']}\n{symbol} Spot {spot:,.0f} | Expiry {expiry} | {lots} lot\n{_legs_txt2}\nNet Credit ₹{strat['net_credit_rs']:,.0f}/lot | Max Profit ₹{strat['max_profit_rs']:,.0f} | Max Loss ₹{strat['max_loss_rs']:,.0f}\nBE: {strat.get('breakevens',[])}\nExit: {strat.get('exit_rule','')}\nPAPER / EDUCATIONAL - Real order nahi hai."
-                    send_telegram_message(_bt, _ct, _msg)
-                    _st.success("Telegram pe bhej diya")
-                else:
-                    _st.warning("Telegram token nahi mila")
-            except Exception as _e:
-                _st.warning(f"Telegram fail: {str(_e)[:80]}")
-    except Exception as _e:
-        try:
-            _st.warning(f"{strat.get('name','Strategy')} dikhane me issue: {str(_e)[:100]}")
-        except Exception:
-            pass
-
-def render_hedge_pack_panel(symbol_default="NIFTY"):
-    try:
-        import streamlit as _st
-        _st.divider()
-        _st.markdown("## 🛡️ Hedging Pack - Iron Condor + Iron Butterfly + Credit Spreads + Position Hedge")
-        _st.caption("Ye directional bet nahi hai. Ye loss ko pehle se cap karne ke liye hai. Saara premium LIVE chain se aayega, fake premium nahi banega. PAPER / EDUCATIONAL - is file me real trading pehle se OFF hai.")
-        _st.warning("⚠️ Hedging ka matlab loss zero nahi hota. Matlab loss pehle se pata hota hai aur bada gap / breakout pe bhi capped rehta hai. Hedge ki cost bhi lagti hai - bina cost dekhe hedge mat lo.")
-        # Top controls
-        _c_sym, _c_exp, _c_bias = _st.columns([1, 1, 1])
-        with _c_sym:
-            _sym = _st.selectbox("Symbol - Hedging", ["NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"], index=0, key="v126_symbol")
-        with _c_exp:
-            try:
-                _exps = generate_calendar_expiries(_sym) if "generate_calendar_expiries" in globals() else []
-            except Exception:
-                _exps = []
-            if not _exps:
-                _exps = ["-"]
-            _exp = _st.selectbox("Expiry", _exps, index=0, key="v126_expiry")
-        with _c_bias:
-            _bias = _st.selectbox("Market View - Tera bias kya hai?", ["Sideways - Range me rahega", "Halka Bullish - Upar jayega", "Halka Bearish - Neeche jayega", "Tez Move - Bada breakout aayega"], index=0, key="v126_bias")
-        _c_d, _c_w, _c_l = _st.columns(3)
-        with _c_d:
-            _dist_steps = _st.slider("Distance - ATM se Short Leg kitni door (steps me)", 1, 8, 4, key="v126_dist")
-        with _c_w:
-            _wing_steps = _st.slider("Wing - Short se Hedge Leg kitni door (steps me)", 1, 8, 4, key="v126_wing")
-        with _c_l:
-            _lots = _st.number_input("Kitne lot?", min_value=1, max_value=20, value=1, step=1, key="v126_lots")
-        _st.button("🛡️ Hedging Pack Scan Karo", key="v126_scan_btn", on_click=_v128_hedge_cb)
-        # V128: Pending flag callback se. Last pack save rehta hai, reload pe gayab
-        # nahi hota, 30s baad bina button ke scan dobara nahi chalta.
-        _go = bool(_v59_ss_get("v126_pending", False))
-        if _go:
-            _v59_ss_set("v126_pending", False)
-        _cache_key = f"v126_cache_{_sym}_{_exp}_{_dist_steps}_{_wing_steps}"
-        _ts_key = f"v126_ts_{_sym}_{_exp}"
-        import time as _tm126
-        _now_ts = _tm126.time()
-        _cached_pack128 = _v59_ss_get(_cache_key, None)
-        _use_cache = bool(_cached_pack128) and not _go
-        if not _go and not _cached_pack128:
-            _st.info("Scan karne ke liye upar wala button daba. Bina button ke koi chain / network call nahi jayega, isliye app slow nahi hoga.")
-            # Paper log phir bhi dikha do
-            try:
-                _old_log = _v59_ss_get("v126_paper_log", []) if "_v59_ss_get" in globals() else []
-                if _old_log:
-                    _st.markdown("#### 📝 Pichle Paper Hedging Entries")
-                    for _e in reversed(_old_log[-5:]):
-                        _st.caption(f"{_e.get('time','')} | {_e.get('kind','')} | {_e.get('symbol','')} { _e.get('expiry','')} | {_e.get('lots',1)} lot | {_e.get('summary','')}")
-            except Exception:
-                pass
-            return None
-        if _use_cache:
-            _pack = _cached_pack128
-        else:
-            with _st.spinner("Hedging pack bana raha hu - live chain + spot + Greeks..."):
-                _spot = _v126_spot(_sym)
-                if not _spot or _spot <= 0:
-                    _st.error("Spot live nahi mila. Chain / Spot dono fail hai, isliye fake strikes nahi banaunga. Dobara Scan daba.")
-                    return None
-                _cmap, _cerr = _v126_chain_map(_sym, _exp)
-                if not _cmap:
-                    _st.error(f"Chain nahi mila: {_cerr}")
-                    return None
-                _step = _v126_step(_sym)
-                _pack = _v126_build_pack(_sym, _spot, _exp, _cmap, _dist_steps * _step, _wing_steps * _step)
-                _pack["spot"] = _spot
-                _pack["chain_map"] = _cmap
-                _pack["expiry"] = _exp
-                _pack["symbol"] = _sym
-            _v59_ss_set(_cache_key, _pack)
-            _v59_ss_set(_ts_key, _now_ts)
-        if not _pack or not _pack.get("strategies"):
-            _st.error("Koi strategy nahi bani - kisi leg ka live premium 0 / missing hai. Chain dobara scan kar.")
-            return None
-        _spot = float(_pack.get("spot", 0))
-        _lot = int(_pack.get("lot", _v126_lot(_sym)))
-        _st.write(f"**{_sym}** | Spot **{ _spot:,.0f}** | ATM **{_pack.get('atm',0):,.0f}** | Expiry **{_pack.get('expiry','-')}** | DTE **{_pack.get('dte',0)} din** | Expected Move (Straddle se) **~{_pack.get('expected_move',0):,.0f} pts** | Lot **{_lot}** | Distance **{_dist_steps * _pack.get('step',50):.0f} pts** | Wing **{_wing_steps * _pack.get('step',50):.0f} pts**")
-        # Bias ke hisaab se seedha bol do kaunsi strategy fit hai
-        if "Sideways" in _bias:
-            _st.success("✅ Tera view Sideways hai - Iron Condor / Iron Butterfly sabse fit hai. Credit Spreads tab lena jab halka bias ho.")
-        elif "Bullish" in _bias:
-            _st.info("📈 Halka Bullish hai - Bull Put Spread fit hai. Iron Condor bhi chalega par upar wali side thodi door rakhna.")
-        elif "Bearish" in _bias:
-            _st.info("📉 Halka Bearish hai - Bear Call Spread fit hai. Iron Condor bhi chalega par neeche wali side thodi door rakhna.")
-        else:
-            _st.error("⚠️ Tez Move wala view hai toh Iron Condor / Butterfly MAT LO - breakout pe dono side me loss hoga. Tez move ke liye directional ya Long Condor socho, Condor nahi.")
-        _tab1, _tab2, _tab3, _tab4 = _st.tabs(["🦅 Iron Condor", "🦋 Iron Butterfly", "💰 Credit Spreads", "🛡️ Meri Khuli Position Ka Hedge"])
-        with _tab1:
-            _s = _pack["strategies"].get("IRON CONDOR")
-            if _s:
-                _v126_show_strategy(_st, _s, _sym, _exp, _lot, int(_lots), _spot)
-                if _pack.get("expected_move", 0) > 0:
-                    if _dist_steps * _pack.get("step", 50) >= _pack.get("expected_move", 0):
-                        _st.success(f"Range ({_dist_steps * _pack.get('step',50):.0f}) Expected Move ({_pack.get('expected_move',0):,.0f}) se bada hai - Condor ke liye achha.")
-                    else:
-                        _st.warning(f"Range ({_dist_steps * _pack.get('step',50):.0f}) Expected Move ({_pack.get('expected_move',0):,.0f}) se chhota hai - breakout pe loss hoga. Distance bada kar ya Condor mat le.")
-            else:
-                _st.warning("Iron Condor nahi bana - kisi leg ka premium missing hai.")
-        with _tab2:
-            _s = _pack["strategies"].get("IRON BUTTERFLY")
-            if _s:
-                _v126_show_strategy(_st, _s, _sym, _exp, _lot, int(_lots), _spot)
-            else:
-                _st.warning("Iron Butterfly nahi bana - ATM leg ka premium missing hai.")
-        with _tab3:
-            _s1 = _pack["strategies"].get("BULL PUT SPREAD")
-            _s2 = _pack["strategies"].get("BEAR CALL SPREAD")
-            if _s1:
-                _v126_show_strategy(_st, _s1, _sym, _exp, _lot, int(_lots), _spot)
-            if _s2:
-                _v126_show_strategy(_st, _s2, _sym, _exp, _lot, int(_lots), _spot)
-            if not _s1 and not _s2:
-                _st.warning("Credit spreads nahi bane - leg premium missing hai.")
-        with _tab4:
-            _st.markdown("### 🛡️ Khuli Position Ka Hedge")
-            _st.caption("Yahan tu apni khuli hui CE/PE daalega, aur ye batayega ki usko bachane ke liye kaunsa hedge sasta aur sahi padega, aur hedge ke baad naya max loss kitna bachega.")
-            # Paper portfolio se chuno
-            _port_positions = {}
-            try:
-                if "_v80_get_portfolio" in globals():
-                    _port_positions = _v80_get_portfolio().get("positions", {}) or {}
-            except Exception:
-                _port_positions = {}
-            _pos_labels = ["Manual likhunga - neeche daalo"]
-            _pos_map = {}
-            for _tid, _p in _port_positions.items():
-                try:
-                    _lbl = f"Paper: {_p.get('symbol','')} {_p.get('action','')} {_p.get('strike','')} {_p.get('option_type','')} @ {_p.get('entry_price',0):.1f} | Qty {_p.get('qty',0)}"
-                    _pos_labels.append(_lbl)
-                    _pos_map[_lbl] = _p
-                except Exception:
-                    continue
-            _sel_pos = _st.selectbox("Paper portfolio se khuli position chuno (ho toh)", _pos_labels, key="v126_pos_sel")
-            _c_p1, _c_p2 = _st.columns(2)
-            with _c_p1:
-                _p_action = _st.selectbox("Position - BUY hai ya SELL?", ["BUY", "SELL"], index=0, key="v126_p_action")
-                _p_type = _st.selectbox("CE hai ya PE?", ["CE", "PE"], index=0, key="v126_p_type")
-            with _c_p2:
-                _p_strike = _st.number_input("Khuli position ka Strike", min_value=1000.0, max_value=100000.0, value=float(_pack.get("atm", 25000)), step=50.0, key="v126_p_strike")
-                _p_entry = _st.number_input("Entry Premium (per lot, Rs me)", min_value=0.0, max_value=5000.0, value=50.0, step=1.0, key="v126_p_entry")
-            _p_lots = _st.number_input("Khuli position kitne lot hai?", min_value=1, max_value=20, value=int(_lots), step=1, key="v126_p_lots")
-            # Agar portfolio se chuna toh uske values use karo
-            if _sel_pos in _pos_map:
-                try:
-                    _pp = _pos_map[_sel_pos]
-                    _p_action = str(_pp.get("action", _p_action)).upper()
-                    _p_type = str(_pp.get("option_type", _p_type)).upper()
-                    _p_strike = float(_pp.get("strike", _p_strike))
-                    _p_entry = float(_pp.get("entry_price", _p_entry))
-                    _p_lots = max(1, int(float(_pp.get("qty", _lot)) // max(_lot, 1)))
-                    _st.info(f"Portfolio se liya: {_p_action} {_p_strike:.0f} {_p_type} @ ₹{_p_entry:.1f} | {_p_lots} lot | Symbol {_pp.get('symbol','')}")
-                except Exception:
-                    pass
-            if _st.button("🛡️ Is Position Ka Hedge Nikalo", key="v126_hedge_btn"):
-                _cmap2 = _pack.get("chain_map", {})
-                _step2 = _pack.get("step", 50)
-                _hedges_new128 = _v126_hedge_options(_p_action, _p_type, _p_strike, _p_entry, _spot, _cmap2, _dist_steps * _step2, _wing_steps * _step2, _lot, int(_p_lots), _sym)
-                _v59_ss_set("v126_last_hedges", _hedges_new128)  # V128: save, taaki Paper Save button dabane pe result gayab na ho
-                if not _hedges_new128:
-                    _st.error("Koi hedge nahi bana - hedge legs ka live premium missing hai. Scan dobara daba.")
-            _hedges = _v59_ss_get("v126_last_hedges", None)
-            if _hedges:
-                    _st.write(f"**Khuli Position:** {_p_action} {_p_strike:.0f} {_p_type} @ ₹{_p_entry:.1f} | {_p_lots} lot | Spot {_spot:,.0f}")
-                    if _p_action == "BUY":
-                        _st.write(f"**Bina hedge ke Max Loss:** ₹{_p_entry * _lot * int(_p_lots):,.0f} (pura premium ja sakta hai)")
-                    else:
-                        _st.error("⚠️ SELL wali position me bina hedge ke loss unlimited jaisa ho sakta hai - isliye hedge sabse zaroori hai.")
-                    for _h in _hedges:
-                        _st.markdown(f"#### {_h['name']}")
-                        _st.caption(_h["desc"])
-                        _st.write(f"**Hedge Cost:** ₹{_h['hedge_cost_rs']:,.0f} | **Hedge ke baad Max Loss:** ₹{_h['combined_max_loss_rs']:,.0f} | **Hedge ke baad Max Profit:** ₹{_h['combined_max_profit_rs']:,.0f} | **Naye Breakeven:** {', '.join([f'{b:,.0f}' for b in _h.get('breakevens',[])]) if _h.get('breakevens') else '-'}")
-                        if _p_action == "BUY" and _h["combined_max_loss_rs"] < _p_entry * _lot * int(_p_lots):
-                            _st.success(f"✅ Ye hedge Max Loss ko ₹{_p_entry * _lot * int(_p_lots) - _h['combined_max_loss_rs']:,.0f} tak kam kar raha hai.")
-                        for _lg in _h["legs"]:
-                            _st.write(f"- {_lg.get('label','')} - { _lg['action']} {_lg['strike']:.0f} {_lg['type']} @ ₹{float(_lg['premium']):.1f}")
-                        try:
-                            import pandas as _pd126h
-                            _dfh = _pd126h.DataFrame({"Spot": _h["spots"], "Combined PnL": _h["pnls"]})
-                            _st.line_chart(_dfh.set_index("Spot"), height=160)
-                        except Exception:
-                            pass
-                        _hk = f"v126_hedge_paper_{_h['name'][:12]}_{_p_strike:.0f}"
-                        if _st.button(f"📝 Is Hedge ko Paper me Save Karo", key=_hk):
-                            _ltxt = ", ".join([f"{_lg['action']} {_lg['strike']:.0f} {_lg['type']} @ {float(_lg['premium']):.1f}" for _lg in _h["legs"]])
-                            if _v126_save_paper(f"HEDGE - {_h['name']}", _sym, _exp, int(_p_lots), f"Hedge Cost ₹{_h['hedge_cost_rs']:,.0f} | New Max Loss ₹{_h['combined_max_loss_rs']:,.0f} | Legs: {_ltxt}", _ltxt):
-                                _st.success("Hedge paper me save ho gaya.")
-        # Paper log neeche
-        try:
-            _old_log2 = _v59_ss_get("v126_paper_log", []) if "_v59_ss_get" in globals() else []
-            if _old_log2:
-                _st.markdown("#### 📝 Paper Hedging Log - Aaj ke save kiye hue")
-                for _e in reversed(_old_log2[-8:]):
-                    _st.caption(f"{_e.get('time','')} | {_e.get('kind','')} | {_e.get('symbol','')} {_e.get('expiry','')} | {_e.get('lots',1)} lot | {_e.get('summary','')}")
-        except Exception:
-            pass
-        return _pack
-    except Exception as _e:
-        try:
-            import streamlit as _st2
-            _st2.warning(f"Hedging Pack load nahi hua: {str(_e)[:140]}")
-        except Exception:
-            pass
-        return None
-
-
-
-# ===== V119 ZERO TO HERO - Auto Start (sirf UI, auto polling nahi) =====
-try:
-    render_zero_to_hero_panel()
-except Exception:
-    pass
-
-# ===== V126 HEDGING PACK - Auto Start =====
-try:
-    render_hedge_pack_panel("NIFTY")
+    st.divider()
+    st.caption("⚡ Trade Q&A / Zero to Hero / Bulletproof / Telegram / Market View / Hedging - sab page ke UPAR Fast Panel me hai. Neeche scroll mat karo.")
 except Exception:
     pass
 
