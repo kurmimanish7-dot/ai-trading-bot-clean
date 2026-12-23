@@ -599,7 +599,7 @@ def _v131_render_oi_main(symbol, expiry, spot, pcr=None, max_pain=None):
         _box131 = globals().get("_v101_box_html")
         if not _s131:
             st.markdown(f"### 📊 OI Main Screen - {_sym131} | {_exp_lab131} | 🔴 STALE")
-            _msg131 = "Strike-wise OI data nahi aaya hai. PCR Quantsapp se aa bhi jaye to usme strike OI nahi hota. Neeche REFRESH OI dabao, chain aate hi yahi panel LIVE ho jayega. Bina OI ke verdict nahi dunga."
+            _msg131 = "Strike-wise OI data nahi aaya hai. PCR Quantsapp se aa bhi jaye to usme strike OI nahi hota. V132 me NSE ka naya chain endpoint lagaya hai, REFRESH OI dabao. Phir bhi na aaye to matlab NSE/proxy Cloud IP block kar raha hai, baar-baar refresh se nahi aayega. Bina OI ke verdict nahi dunga."
             if callable(_box131):
                 st.markdown(_box131("YELLOW", "🟡 OI DATA NAHI AAYA - HOLD KARO", _msg131), unsafe_allow_html=True)
             else:
@@ -697,6 +697,39 @@ def _v131_render_oi_main(symbol, expiry, spot, pcr=None, max_pain=None):
         except Exception:
             pass
 # ===== END V131 OI HELPERS =====
+
+# ===== V132 NSE CHAIN V3 FIX - Purana option-chain-indices endpoint NSE ne band kar diya =====
+# Jad (23 Dec 2026 screenshot): PCR LIVE (Quantsapp) par Chain/MaxPain STALE, REFRESH OI dabane pe bhi OI nahi aaya.
+# Kaaran button nahi tha. Code 14 jagah purana endpoint option-chain-indices maar raha tha, jo Oct 2026 me retire ho gaya,
+# ab empty/404 deta hai. Isliye codetabs/allorigins/cors.lol teeno proxy khaali la rahe the, chain kabhi bana hi nahi,
+# strike OI save hi nahi hua, panel STALE pe atka raha. Quantsapp se sirf PCR aata hai, strike OI nahi, isliye PCR LIVE dikha.
+# Fix: Naya endpoint option-chain-v3?type=Indices&symbol=X&expiry=29-Dec-2026 (expiry %d-%b-%Y format me ZAROORI hai,
+# bina expiry ke v3 empty records deta hai). Expiry list ke liye option-chain-contract-info.
+# LIMIT (jhooth nahi): NSE Cloud IP ko phir bhi block kar sakta hai. Tab proxy wala rasta chalega, direct wala fail hoga.
+# Dono fail hue to panel STALE hi bolega, fake OI nahi dikhayega. Pakka rasta Angel SmartAPI hai, wo alag patch hai.
+def _v132_expiry_nse(expiry):
+    try:
+        if not expiry:
+            return ""
+        _s132 = str(expiry).strip()
+        for _f132 in ("%Y-%m-%d", "%d-%b-%Y", "%d %b %Y", "%d-%m-%Y", "%d/%m/%Y", "%d%b%Y"):
+            try:
+                return datetime.strptime(_s132, _f132).strftime("%d-%b-%Y")
+            except Exception:
+                pass
+        return _s132
+    except Exception:
+        return ""
+def _v132_nse_chain_url(symbol, expiry=None):
+    _u132 = f"https://www.nseindia.com/api/option-chain-v3?type=Indices&symbol={str(symbol or 'NIFTY').upper()}"
+    _e132 = _v132_expiry_nse(expiry)
+    if _e132:
+        _u132 += f"&expiry={_e132}"
+    return _u132
+def _v132_nse_contract_info_url(symbol):
+    return f"https://www.nseindia.com/api/option-chain-contract-info?symbol={str(symbol or 'NIFTY').upper()}"
+# ===== END V132 NSE CHAIN V3 HELPERS =====
+
 
 def _v127_clear_pcr_ts():
     try:
@@ -915,7 +948,7 @@ def _v62_pure_chain(symbol, expiry):
     # Sirf codetabs 1 proxy, 2.5s timeout, koi session_state nahi - thread-safe
     try:
         import urllib.parse as _up62
-        _url = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
+        _url = _v132_nse_chain_url(symbol, expiry)
         _r = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up62.quote(_url, safe=''), timeout=2.5, headers={"User-Agent": "Mozilla/5.0"})
         if _r.status_code == 200:
             _data = json.loads(_r.text)
@@ -926,7 +959,7 @@ def _v62_pure_chain(symbol, expiry):
                 _rows = []
                 _tag = datetime.now(IST).strftime("%H:%M:%S")
                 for _it in _items:
-                    if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) == _target:
+                    if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) in (None, _target):
                         _strike = num(_it.get("strikePrice"))
                         if "CE" in _it and isinstance(_it["CE"], dict):
                             _ce = _it["CE"]
@@ -1016,7 +1049,7 @@ def _v58_chain_fast(symbol, expiry):
         pass
     try:
         import urllib.parse as _up58
-        _url = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
+        _url = _v132_nse_chain_url(symbol, expiry)
         _r = requests.get("https://api.codetabs.com/v1/proxy?quest=" + _up58.quote(_url, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
         if _r.status_code == 200:
             _data = json.loads(_r.text)
@@ -1027,7 +1060,7 @@ def _v58_chain_fast(symbol, expiry):
                 _rows = []
                 _tag = datetime.now(IST).strftime("%H:%M:%S")
                 for _it in _items:
-                    if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) == _target:
+                    if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) in (None, _target):
                         _strike = num(_it.get("strikePrice"))
                         if "CE" in _it and isinstance(_it["CE"], dict):
                             _ce = _it["CE"]
@@ -1049,7 +1082,7 @@ def _v58_chain_fast(symbol, expiry):
     # V103: 2nd proxy - codetabs fail hua to allorigins try karo (4s). Ticker 8s max hoga, 24s nahi. 3rd proxy REFRESH PCR pe hai.
     try:
         import urllib.parse as _up58b
-        _url2 = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
+        _url2 = _v132_nse_chain_url(symbol, expiry)
         _r2 = requests.get("https://api.allorigins.win/raw?url=" + _up58b.quote(_url2, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
         if _r2.status_code == 200:
             _data2 = json.loads(_r2.text)
@@ -1057,7 +1090,7 @@ def _v58_chain_fast(symbol, expiry):
                 _rec2 = _data2.get("records", {}); _items2 = _rec2.get("data", []) if isinstance(_rec2, dict) else []
                 _target2 = expiry_norm(expiry); _rows2 = []; _tag2 = datetime.now(IST).strftime("%H:%M:%S")
                 for _it2 in _items2:
-                    if isinstance(_it2, dict) and expiry_norm(_it2.get("expiryDate")) == _target2:
+                    if isinstance(_it2, dict) and expiry_norm(_it2.get("expiryDate")) in (None, _target2):
                         _strike2 = num(_it2.get("strikePrice"))
                         if "CE" in _it2 and isinstance(_it2["CE"], dict):
                             _ce2 = _it2["CE"]; _rows2.append({"strikePrice": _strike2, "option_type": "CE", "lastPrice": num(_ce2.get("lastPrice"), 0.0), "openInterest": int(num(_ce2.get("openInterest"), 0)), "changeinOpenInterest": int(num(_ce2.get("changeinOpenInterest"), 0)), "change": num(_ce2.get("change"), 0.0), "impliedVolatility": num(_ce2.get("impliedVolatility"), 0.0), "bidQty": 0, "bidprice": 0, "askQty": 0, "askPrice": 0, "lastUpdateTime": _tag2, "expiryDate": _target2, "price_source": "PROXY_FAST_2"})
@@ -1074,7 +1107,7 @@ def _v58_chain_fast(symbol, expiry):
     # V106: 3rd proxy - cors.lol (naya, purane 3 se alag). 2 proxy fail hue to ye try hoga.
     try:
         import urllib.parse as _up58c
-        _url3 = f"https://www.nseindia.com/api/option-chain-indices?symbol={str(symbol).upper()}"
+        _url3 = _v132_nse_chain_url(symbol, expiry)
         _r3 = requests.get("https://api.cors.lol/?url=" + _up58c.quote(_url3, safe=''), timeout=4, headers={"User-Agent": "Mozilla/5.0"})
         if _r3.status_code == 200:
             _data3 = json.loads(_r3.text)
@@ -1082,7 +1115,7 @@ def _v58_chain_fast(symbol, expiry):
                 _rec3 = _data3.get("records", {}); _items3 = _rec3.get("data", []) if isinstance(_rec3, dict) else []
                 _target3 = expiry_norm(expiry); _rows3 = []; _tag3 = datetime.now(IST).strftime("%H:%M:%S")
                 for _it3 in _items3:
-                    if isinstance(_it3, dict) and expiry_norm(_it3.get("expiryDate")) == _target3:
+                    if isinstance(_it3, dict) and expiry_norm(_it3.get("expiryDate")) in (None, _target3):
                         _strike3 = num(_it3.get("strikePrice"))
                         if "CE" in _it3 and isinstance(_it3["CE"], dict):
                             _ce3 = _it3["CE"]; _rows3.append({"strikePrice": _strike3, "option_type": "CE", "lastPrice": num(_ce3.get("lastPrice"), 0.0), "openInterest": int(num(_ce3.get("openInterest"), 0)), "changeinOpenInterest": int(num(_ce3.get("changeinOpenInterest"), 0)), "change": num(_ce3.get("change"), 0.0), "impliedVolatility": num(_ce3.get("impliedVolatility"), 0.0), "bidQty": 0, "bidprice": 0, "askQty": 0, "askPrice": 0, "lastUpdateTime": _tag3, "expiryDate": _target3, "price_source": "PROXY_FAST_3"})
@@ -9299,7 +9332,7 @@ def get_nse_option_ltp_ULTRA_FRESH(symbol="NIFTY", strike=22450, opt_type="CE", 
                 pass
             
             # Main API with cache buster
-            url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}&_={ts}{random.randint(1000,9999)}"
+            url = _v132_nse_chain_url(symbol, expiry) + f"&_={ts}{random.randint(1000,9999)}"
             r = sess.get(url, timeout=7)
             
             if r.status_code == 200:
@@ -9371,7 +9404,7 @@ def get_broker_matched_ltp_FINAL(symbol, strike, opt_type, selected_expiry):
         sess.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/option-chain"})
         sess.get("https://www.nseindia.com", timeout=3)
         ts = int(time.time()*1000)
-        url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}&_={ts}"
+        url = _v132_nse_chain_url(symbol, selected_expiry) + f"&_={ts}"
         r = sess.get(url, timeout=6)
         if r.status_code == 200:
             data = r.json()
@@ -9446,7 +9479,7 @@ def get_nse_ltp_V19_PROXY_BYPASS(symbol="NIFTY", strike=22750, opt_type="CE", ex
         "https://api.codetabs.com/v1/proxy?quest=",
     ]
     
-    nse_url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+    nse_url = _v132_nse_chain_url(symbol, expiry)
     
     for proxy_base in proxies:
         try:
@@ -9488,7 +9521,7 @@ def get_nse_ltp_V19_PROXY_BYPASS(symbol="NIFTY", strike=22750, opt_type="CE", ex
         sess.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://www.nseindia.com/option-chain"})
         ts = int(time.time()*1000)
         sess.get(f"https://www.nseindia.com/?_={ts}", timeout=3)
-        r = sess.get(f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}&_={ts}", timeout=5)
+        r = sess.get(_v132_nse_chain_url(symbol, expiry) + f"&_={ts}", timeout=5)
         if r.status_code == 200:
             for item in r.json().get("records", {}).get("data", []):
                 if item.get("strikePrice") == target_strike:
@@ -9544,7 +9577,7 @@ def get_nse_ltp_ULTIMATE_CLOUD_PROOF(symbol="NIFTY", strike=22750, opt_type="CE"
         })
         ts = int(time.time()*1000)
         sess.get(f"https://www.nseindia.com/?_={ts}", timeout=3)
-        url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}&_={ts}"
+        url = _v132_nse_chain_url(symbol, expiry) + f"&_={ts}"
         r = sess.get(url, timeout=5)
         if r.status_code == 200:
             data = r.json()
@@ -9688,7 +9721,7 @@ def get_fresh_nse_ltp(symbol="NIFTY", strike=22600, opt_type="CE", expiry="27-Oc
         else:
             sess = nse_sess
             
-        url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+        url = _v132_nse_chain_url(symbol, expiry)
         r = sess.get(url, timeout=6)
         if r.status_code == 200:
             data = r.json()
@@ -13249,13 +13282,13 @@ def load_expiries(symbol: str) -> List[str]:
             pass
 
     try:
-        url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+        url = _v132_nse_contract_info_url(symbol)  # V132: expiry list naye endpoint se, purana dead hai
         raw = nse_client.get_json(url)
         data = raw[0] if isinstance(raw, tuple) else raw
         if data and isinstance(data, dict):
             records = data.get("records", {})
             if isinstance(records, dict):
-                exp_dates = records.get("expiryDates", [])
+                exp_dates = records.get("expiryDates", []) or data.get("expiryDates", [])  # V132: contract-info shape alag ho sakta hai
                 if isinstance(exp_dates, list):
                     vals = [expiry_norm(x) for x in exp_dates if expiry_norm(x)]
                     if vals: return sorted(set(vals))
@@ -13280,7 +13313,7 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
     if symbol in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "SENSEX50"]:
         nse_tried = True
         try:
-            url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+            url = _v132_nse_chain_url(symbol, expiry)
             raw = nse_client.get_json(url)
             data = raw[0] if isinstance(raw, tuple) else raw
             if data and isinstance(data, dict):
@@ -13289,10 +13322,10 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
                     data_items = records.get("data", [])
                     target_exp_norm = expiry_norm(expiry)
                     available_expiries = [expiry_norm(x) for x in records.get("expiryDates", []) if expiry_norm(x)]
-                    if target_exp_norm in available_expiries:
+                    if (not available_expiries) or target_exp_norm in available_expiries:  # V132
                         matched_rows = []
                         for item in data_items:
-                            if isinstance(item, dict) and expiry_norm(item.get("expiryDate")) == target_exp_norm:
+                            if isinstance(item, dict) and expiry_norm(item.get("expiryDate")) in (None, target_exp_norm):  # V132 v3 ek expiry deta hai
                                 strike = num(item.get("strikePrice"))
                                 if "CE" in item and isinstance(item["CE"], dict):
                                     ce = item["CE"]
@@ -13328,7 +13361,7 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
     if chain_df.empty:
         try:
             import requests as _rq55, json as _js55, urllib.parse as _up55
-            _chain_url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+            _chain_url = _v132_nse_chain_url(symbol, expiry)
             # V56 - codetabs pehle, allorigins rate-limit karta hai isliye chain offline ho jata tha
             for _proxy_base in ["https://api.codetabs.com/v1/proxy?quest=", "https://api.allorigins.win/raw?url=", "https://corsproxy.io/?url="]:
                 try:
@@ -13342,7 +13375,7 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
                             _target = expiry_norm(expiry)
                             _rows = []
                             for _it in _items:
-                                if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) == _target:
+                                if isinstance(_it, dict) and expiry_norm(_it.get("expiryDate")) in (None, _target):
                                     _strike = num(_it.get("strikePrice"))
                                     if "CE" in _it and isinstance(_it["CE"], dict):
                                         _ce = _it["CE"]
@@ -13366,7 +13399,7 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
     # Original NSE fallback (kept for safety) - skip if already NSE_LIVE
     if False and chain_df.empty and expiry and symbol in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "SENSEX50"]:  # V58: Duplicate NSE retry BAND - wahi NSE call dobara 20s kha jata tha
         try:
-            url = f"https://www.nseindia.com/api/option-chain-indices?symbol={symbol.upper()}"
+            url = _v132_nse_chain_url(symbol, expiry)
             raw = nse_client.get_json(url)
             data = raw[0] if isinstance(raw, tuple) else raw
             if data and isinstance(data, dict):
@@ -13375,10 +13408,10 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
                     data_items = records.get("data", [])
                     target_exp_norm = expiry_norm(expiry)
                     available_expiries = [expiry_norm(x) for x in records.get("expiryDates", []) if expiry_norm(x)]
-                    if target_exp_norm in available_expiries:
+                    if (not available_expiries) or target_exp_norm in available_expiries:  # V132
                         matched_rows = []
                         for item in data_items:
-                            if isinstance(item, dict) and expiry_norm(item.get("expiryDate")) == target_exp_norm:
+                            if isinstance(item, dict) and expiry_norm(item.get("expiryDate")) in (None, target_exp_norm):  # V132 v3 ek expiry deta hai
                                 strike = num(item.get("strikePrice"))
                                 if "CE" in item and isinstance(item["CE"], dict):
                                     ce = item["CE"]
