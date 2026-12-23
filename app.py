@@ -1,3 +1,16 @@
+# ===== V131 OI MAIN SCREEN + INTERPRETATION (23-Dec-2026) =====
+# Shikayat: OI feature main screen pe dikhta hi nahi, hai to description me chhupa hai.
+# Jad check karke mili: Chain aata tha, par _v93/_v103 sirf PCR + total CE/PE OI +
+#   Max Pain nikaal ke strike-wise changeinOpenInterest phenk dete the. Save hi nahi
+#   hota tha, isliye fresh Put/Call writing, support/resistance wall dikh hi nahi sakta tha.
+# Fix: Wahi chain jo pehle se fetch ho raha hai, usi se strike-wise OI summary save
+#   (per-index + expiry, data time ke saath). Koi extra network call nahi, load nahi badhega.
+#   Panel Spot/VIX/PCR/MaxPain cards ke JUST NEECHE main screen pe, expander me nahi:
+#   Verdict box (BUY/HOLD/EXIT) + Fresh Writing + Support/Resistance Wall +
+#   PE/CE hold-exit levels + ATM ke aas-paas 7 strike table.
+# Sach: Chain fail + sirf Quantsapp PCR aaya to strike OI nahi hoga. Tab panel
+#   STALE / DATA NAHI AAYA bolega, purane OI ko LIVE bol ke verdict nahi dega.
+# ===== END V131 HEADER =====
 # ===== V130 AUTO GLOBAL + TELEGRAM AUTO ANSWER (22-Dec-2026) =====
 # Shikayat 1: LOAD Global button dabane pe bhi Global/Prediction nahi aata tha.
 #   Jad: Button sirf flag set karta tha, flag check page ke bahut neeche tha.
@@ -344,7 +357,7 @@ def _v59_singleton(fn):
     return _wrap
 _V128_FALLBACK_PREFIXES = ("qa_", "tg_qa_", "zth_", "v126_", "_v66_", "_v81_flash", "bp_view",
     "_cached_macro", "_v128_", "_v65_manual", "_v103_force", "_v105_", "_v109_", "_v84_",
-    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan", "v129_", "mv_")
+    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan", "v129_", "mv_", "_v131_oi")
 def _v59_ss_get(key, default=None):
     # V128: Session me key na mile to fallback dekho (sirf whitelist wale key).
     # Full reload = naya session, pehle LOAD flag / Q&A jawab / scan result sab udd jata tha.
@@ -447,6 +460,244 @@ def _v127_read_pcr(symbol):
     except Exception:
         pass
     return _out
+
+# ===== V131 OI HELPERS - Strike-wise OI save + main screen interpretation =====
+def _v131_fmt_oi(v, signed=False):
+    try:
+        _v = float(v or 0)
+    except Exception:
+        _v = 0.0
+    _sign = ""
+    if signed:
+        _sign = "+" if _v > 0 else ("-" if _v < 0 else "")
+    _a = abs(_v)
+    if _a >= 10000000:
+        return f"{_sign}{_a/10000000:.2f} Cr"
+    if _a >= 100000:
+        return f"{_sign}{_a/100000:.1f}L"
+    if _a >= 1000:
+        return f"{_sign}{_a/1000:.0f}K"
+    return f"{_sign}{_a:,.0f}"
+
+def _v131_oi_key(symbol):
+    return f"_v131_oi_{_v127_sym(symbol)}"
+
+def _v131_oi_save_from_chain(chain, symbol, expiry, source="", data_ts=None):
+    """V131: Chain se strike-wise OI summary save karo. Pehle ye data phenk diya jata tha.
+    Koi network call nahi, sirf jo chain pehle se aaya hai usi ka hisaab hai."""
+    try:
+        if chain is None or not hasattr(chain, "empty") or chain.empty:
+            return None
+        _cols = {str(c).lower(): c for c in list(chain.columns)}
+        _strike_col = None; _oi_col = None; _chg_col = None; _type_col = None
+        for _name in ("strikeprice", "strike", "strike_price"):
+            if _name in _cols: _strike_col = _cols[_name]; break
+        for _name in ("openinterest", "open_interest", "oi"):
+            if _name in _cols: _oi_col = _cols[_name]; break
+        for _name in ("changeinopeninterest", "change_in_open_interest", "oi_change", "changeinoi"):
+            if _name in _cols: _chg_col = _cols[_name]; break
+        for _name in ("option_type", "optiontype", "type"):
+            if _name in _cols: _type_col = _cols[_name]; break
+        if not (_strike_col and _oi_col and _type_col):
+            return None
+        _work = chain.copy()
+        _work["_strike131"] = pd.to_numeric(_work[_strike_col], errors="coerce")
+        _work["_oi131"] = pd.to_numeric(_work[_oi_col], errors="coerce").fillna(0)
+        _work["_chg131"] = pd.to_numeric(_work[_chg_col], errors="coerce").fillna(0) if _chg_col else 0
+        def _typ131(x):
+            _x = str(x or "").strip().upper()
+            if "CE" in _x or "CALL" in _x: return "CE"
+            if "PE" in _x or "PUT" in _x: return "PE"
+            return ""
+        _work["_type131"] = _work[_type_col].map(_typ131)
+        _work = _work[(_work["_strike131"] > 0) & (_work["_type131"].isin(["CE", "PE"]))]
+        if _work.empty:
+            return None
+        _rows131 = []
+        for _strike131, _grp131 in _work.groupby("_strike131"):
+            _ce131 = _grp131[_grp131["_type131"] == "CE"]
+            _pe131 = _grp131[_grp131["_type131"] == "PE"]
+            _rows131.append({
+                "strike": float(_strike131),
+                "ce_oi": float(_ce131["_oi131"].sum()), "pe_oi": float(_pe131["_oi131"].sum()),
+                "ce_chg": float(_ce131["_chg131"].sum()), "pe_chg": float(_pe131["_chg131"].sum()),
+            })
+        _rows131 = sorted(_rows131, key=lambda r: r["strike"])
+        if not _rows131:
+            return None
+        _ce_total131 = sum(r["ce_oi"] for r in _rows131)
+        _pe_total131 = sum(r["pe_oi"] for r in _rows131)
+        _summary131 = {
+            "symbol": _v127_sym(symbol), "expiry": str(expiry or ""),
+            "source": str(source or "Chain"), "ts": float(data_ts or time.time()),
+            "rows": _rows131,
+            "ce_oi": float(_ce_total131), "pe_oi": float(_pe_total131),
+            "ce_chg": float(sum(r["ce_chg"] for r in _rows131)),
+            "pe_chg": float(sum(r["pe_chg"] for r in _rows131)),
+            "pcr": float(_pe_total131 / _ce_total131) if _ce_total131 > 0 else None,
+        }
+        _v59_ss_set(_v131_oi_key(symbol), _summary131)
+        return _summary131
+    except Exception:
+        return None
+
+def _v131_oi_read(symbol, expiry=None):
+    """Sirf isi index + isi expiry ka OI. Dusri expiry ka OI is expiry pe mat dikhao."""
+    try:
+        _s131 = _v59_ss_get(_v131_oi_key(symbol), None)
+        if not isinstance(_s131, dict) or not _s131.get("rows"):
+            return None
+        if expiry and _s131.get("expiry"):
+            try:
+                _exp_norm131 = globals().get("expiry_norm")
+                _a131 = _exp_norm131(_s131.get("expiry")) if callable(_exp_norm131) else str(_s131.get("expiry"))
+                _b131 = _exp_norm131(expiry) if callable(_exp_norm131) else str(expiry)
+            except Exception:
+                _a131, _b131 = str(_s131.get("expiry")), str(expiry)
+            if str(_a131) != str(_b131):
+                return None
+        return _s131
+    except Exception:
+        return None
+
+def _v131_oi_age_min(symbol, expiry=None):
+    try:
+        _s131 = _v131_oi_read(symbol, expiry)
+        if not _s131:
+            return 999.0
+        return max(0.0, (time.time() - float(_s131.get("ts") or 0)) / 60.0)
+    except Exception:
+        return 999.0
+
+def _v131_oi_should_fetch(symbol, expiry=None):
+    """OI summary missing/stale hai aur PCR cache fresh hai to ek baar chain try karo.
+    120s throttle hai, warna Quantsapp-only mode me har click pe chain atak jayega."""
+    try:
+        if _v131_oi_age_min(symbol, expiry) < 5:
+            return False
+        _try_key131 = f"_v131_oi_last_try_{_v127_sym(symbol)}"
+        _last_try131 = float(_v59_ss_get(_try_key131, 0) or 0)
+        if _last_try131 and (time.time() - _last_try131) < 120:
+            return False
+        _v59_ss_set(_try_key131, time.time())
+        return True
+    except Exception:
+        return False
+
+def _v131_render_oi_main(symbol, expiry, spot, pcr=None, max_pain=None):
+    """V131: OI panel MAIN SCREEN pe. Expander/description me nahi chhupana."""
+    _sym131 = _v127_sym(symbol)
+    try:
+        _exp_lab131 = str(expiry or "-")
+        try:
+            _el131 = globals().get("expiry_label")
+            if callable(_el131): _exp_lab131 = _el131(expiry)
+        except Exception:
+            pass
+        _s131 = _v131_oi_read(_sym131, expiry)
+        _age131 = _v131_oi_age_min(_sym131, expiry)
+        _box131 = globals().get("_v101_box_html")
+        if not _s131:
+            st.markdown(f"### 📊 OI Main Screen - {_sym131} | {_exp_lab131} | 🔴 STALE")
+            _msg131 = "Strike-wise OI data nahi aaya hai. PCR Quantsapp se aa bhi jaye to usme strike OI nahi hota. Neeche REFRESH OI dabao, chain aate hi yahi panel LIVE ho jayega. Bina OI ke verdict nahi dunga."
+            if callable(_box131):
+                st.markdown(_box131("YELLOW", "🟡 OI DATA NAHI AAYA - HOLD KARO", _msg131), unsafe_allow_html=True)
+            else:
+                st.warning(_msg131)
+        else:
+            _live131 = bool(_age131 < 5)
+            _status131 = "🟢 LIVE" if _live131 else ("🟡 DELAYED" if _age131 < 15 else "🔴 STALE")
+            st.markdown(f"### 📊 OI Main Screen - {_sym131} | {_exp_lab131} | {_status131} ({_age131:.0f} min purana)")
+            _rows131 = list(_s131.get("rows") or [])
+            _spot131 = float(spot) if spot and float(spot) > 0 else 0.0
+            _ce_chg131 = float(_s131.get("ce_chg") or 0)
+            _pe_chg131 = float(_s131.get("pe_chg") or 0)
+            # Support / Resistance: bada wall (total OI) + pehla fresh wall (aaj ka change)
+            # Wall sirf 2.5% ke andar ka - 65,000 wala door ka wall PE exit level nahi ban sakta
+            _below131 = [r for r in _rows131 if _spot131 and r["strike"] < _spot131 and r["strike"] > _spot131 * 0.975]
+            _above131 = [r for r in _rows131 if _spot131 and r["strike"] > _spot131 and r["strike"] < _spot131 * 1.025]
+            _sup_wall131 = max(_below131, key=lambda r: r["pe_oi"]) if _below131 else None
+            _res_wall131 = max(_above131, key=lambda r: r["ce_oi"]) if _above131 else None
+            _sup_fresh131 = max(_below131, key=lambda r: r["pe_chg"]) if _below131 else None
+            _res_fresh131 = max(_above131, key=lambda r: r["ce_chg"]) if _above131 else None
+            if _sup_fresh131 and _sup_fresh131["pe_chg"] <= 0: _sup_fresh131 = None
+            if _res_fresh131 and _res_fresh131["ce_chg"] <= 0: _res_fresh131 = None
+            _near131 = [r for r in _rows131 if _spot131 and abs(r["strike"] - _spot131) <= _spot131 * 0.01]
+            _pin131 = max(_near131, key=lambda r: r["ce_oi"] + r["pe_oi"]) if _near131 else None
+            _pin_strong131 = bool(_pin131 and min(_pin131["ce_oi"], _pin131["pe_oi"]) > 0.5 * max(_pin131["ce_oi"], _pin131["pe_oi"], 1))
+            # Verdict: fresh writing ka ratio + unwinding + pin, teeno mila ke
+            if _age131 >= 15:
+                _kind131, _big131 = "YELLOW", "🟡 OI STALE - HOLD KARO, ISPE TRADE MAT KARO"
+                _why131 = f"OI {_age131:.0f} min purana hai. Number neeche dikha raha hu par verdict band hai, pehle REFRESH OI dabao."
+            elif _pe_chg131 < 0 and _ce_chg131 > 0:
+                _kind131, _big131 = "RED", "🔴 PE FAVOUR - CE HOLD HAI TO EXIT KI TAIYARI"
+                _why131 = "Put writers bhag rahe hain (Put OI ghat raha hai) aur Call writing badh rahi hai. Ye support tootne wala OI hai."
+            elif _ce_chg131 < 0 and _pe_chg131 > 0:
+                _kind131, _big131 = "GREEN", "🟢 CE FAVOUR - PE HOLD HAI TO EXIT KI TAIYARI"
+                _why131 = "Call writers bhag rahe hain (Call OI ghat raha hai) aur Put writing badh rahi hai. Ye short covering wala OI hai."
+            elif _pe_chg131 > 0 and _ce_chg131 > 0 and _pe_chg131 >= _ce_chg131 * 1.5 and not _pin_strong131:
+                _kind131, _big131 = "GREEN", "🟢 CE BIAS - PE HOLD HAI TO HALF NIKALO"
+                _why131 = "Fresh Put writing Call writing se dedh guna zyada hai, floor uper shift ho raha hai. PE ke liye danger hai."
+            elif _ce_chg131 > 0 and _pe_chg131 > 0 and _ce_chg131 >= _pe_chg131 * 1.5 and not _pin_strong131:
+                _kind131, _big131 = "RED", "🔴 PE BIAS - CE HOLD HAI TO HALF NIKALO"
+                _why131 = "Fresh Call writing Put writing se dedh guna zyada hai, uper cap ban raha hai. CE ke liye danger hai."
+            elif _pe_chg131 > 0 and _ce_chg131 > 0 and _pe_chg131 >= _ce_chg131 * 1.5:
+                _kind131, _big131 = "YELLOW", "🟡 RANGE - NECHE PUT WRITING STRONG, PE RISKY"
+                _why131 = "Put writing zyada hai isliye neeche floor strong hai, par paas wale strike pe dono side heavy OI hai isliye uper bhi cap hai. Crash wala OI nahi, range wala hai."
+            elif _ce_chg131 > 0 and _pe_chg131 > 0 and _ce_chg131 >= _pe_chg131 * 1.5:
+                _kind131, _big131 = "YELLOW", "🟡 RANGE - UPER CALL WRITING STRONG, CE RISKY"
+                _why131 = "Call writing zyada hai isliye uper cap strong hai, par paas wale strike pe dono side heavy OI hai isliye neeche bhi floor hai. Range wala OI hai."
+            else:
+                _kind131, _big131 = "YELLOW", "🟡 RANGE - HOLD KARO, OI SE EDGE NAHI HAI"
+                _why131 = "Dono side writing takreeban barabar hai. OI akela direction nahi de raha, level break ka wait karo."
+            if callable(_box131):
+                st.markdown(_box131(_kind131, _big131, _why131), unsafe_allow_html=True)
+            else:
+                st.markdown(f"**{_big131}** - {_why131}")
+            _pcr_disp131 = pcr if pcr else _s131.get("pcr")
+            _mp_disp131 = f"{float(max_pain):,.0f}" if max_pain and float(max_pain) > 0 else "-"
+            st.markdown(f"**Fresh Writing (aaj ka net change):** Put {_v131_fmt_oi(_pe_chg131, signed=True)} vs Call {_v131_fmt_oi(_ce_chg131, signed=True)} | **PCR:** {float(_pcr_disp131):.2f} | **Max Pain:** {_mp_disp131} | **Total OI:** CE {_v131_fmt_oi(_s131.get('ce_oi'))} / PE {_v131_fmt_oi(_s131.get('pe_oi'))}" if _pcr_disp131 else f"**Fresh Writing:** Put {_v131_fmt_oi(_pe_chg131, signed=True)} vs Call {_v131_fmt_oi(_ce_chg131, signed=True)} | **Max Pain:** {_mp_disp131}")
+            if _sup_fresh131 or _sup_wall131:
+                _sf131 = f"{_sup_fresh131['strike']:,.0f} (fresh Put {_v131_fmt_oi(_sup_fresh131['pe_chg'], signed=True)})" if _sup_fresh131 else "-"
+                _sw131 = f"{_sup_wall131['strike']:,.0f} (Put OI {_v131_fmt_oi(_sup_wall131['pe_oi'])})" if _sup_wall131 else "-"
+                st.markdown(f"**🟢 Support:** Pehla {_sf131} | Bada Wall {_sw131}")
+            if _res_fresh131 or _res_wall131:
+                _rf131 = f"{_res_fresh131['strike']:,.0f} (fresh Call {_v131_fmt_oi(_res_fresh131['ce_chg'], signed=True)})" if _res_fresh131 else "-"
+                _rw131 = f"{_res_wall131['strike']:,.0f} (Call OI {_v131_fmt_oi(_res_wall131['ce_oi'])})" if _res_wall131 else "-"
+                st.markdown(f"**🔴 Resistance:** Pehla {_rf131} | Bada Wall {_rw131}")
+            if _pin131 and _pin_strong131:
+                st.markdown(f"**🧲 Pin Strike:** {_pin131['strike']:,.0f} pe dono side heavy hai (CE {_v131_fmt_oi(_pin131['ce_oi'])} / PE {_v131_fmt_oi(_pin131['pe_oi'])}), price yahi kheenchega.")
+            # PE / CE holder ke liye seedha action level
+            _pe_exit131 = _res_wall131["strike"] if _res_wall131 else (_res_fresh131["strike"] if _res_fresh131 else None)
+            _pe_confirm131 = _sup_fresh131["strike"] if _sup_fresh131 else (_sup_wall131["strike"] if _sup_wall131 else None)
+            _ce_exit131 = _sup_wall131["strike"] if _sup_wall131 else (_sup_fresh131["strike"] if _sup_fresh131 else None)
+            _ce_confirm131 = _res_fresh131["strike"] if _res_fresh131 else (_res_wall131["strike"] if _res_wall131 else None)
+            if _pe_exit131 and _pe_confirm131:
+                st.markdown(f"**PE hold hai to:** {_pe_exit131:,.0f} ke uper CLOSED candle = **EXIT KARO** | {_pe_confirm131:,.0f} ke neeche break = PE confirm, tabhi jaan aayegi.")
+            if _ce_exit131 and _ce_confirm131:
+                st.markdown(f"**CE hold hai to:** {_ce_exit131:,.0f} ke neeche CLOSED candle = **EXIT KARO** | {_ce_confirm131:,.0f} ke uper break = CE confirm, tabhi jaan aayegi.")
+            # ATM ke aas-paas 7 strike table - mobile pe ek nazar me
+            if _spot131 and _rows131:
+                _by_strike131 = sorted(_rows131, key=lambda r: r["strike"])
+                _atm_idx131 = min(range(len(_by_strike131)), key=lambda _i131: abs(_by_strike131[_i131]["strike"] - _spot131))
+                _atm131 = _by_strike131[_atm_idx131]["strike"]
+                _table_rows131 = _by_strike131[max(0, _atm_idx131 - 3):_atm_idx131 + 4]
+                _md131 = ["| CE Fresh | CE OI | Strike | PE OI | PE Fresh |", "| --- | --- | --- | --- | --- |"]
+                for _r131 in _table_rows131:
+                    _mark131 = " 👈 ATM" if _r131["strike"] == _atm131 else ""
+                    _md131.append(f"| {_v131_fmt_oi(_r131['ce_chg'], signed=True)} | {_v131_fmt_oi(_r131['ce_oi'])} | **{_r131['strike']:,.0f}{_mark131}** | {_v131_fmt_oi(_r131['pe_oi'])} | {_v131_fmt_oi(_r131['pe_chg'], signed=True)} |")
+                st.markdown("\n".join(_md131))
+            st.caption(f"OI source: {_s131.get('source','Chain')} | Fresh = aaj ka net OI change, + matlab nayi position bani, - matlab position kati. OI akela signal nahi hai, level break + CLOSED candle ke saath hi action lo. SL hi final hai.")
+        _cb131 = globals().get("_v128_pcr_refresh_cb")
+        if callable(_cb131):
+            st.button("🔄 REFRESH OI - Sirf Chain/PCR Section (10s)", key="v131_refresh_oi_btn", use_container_width=True, on_click=_cb131)
+    except Exception as _e131:
+        try:
+            st.caption(f"OI panel render fail hua, app band nahi hoga. Error: {str(_e131)[:120]}")
+        except Exception:
+            pass
+# ===== END V131 OI HELPERS =====
+
 def _v127_clear_pcr_ts():
     try:
         for _s in _V127_ALL_SYMBOLS:
@@ -8327,6 +8578,8 @@ def _v103_get_pcr_multi(symbol, expiry, force=False):
                     pass
                 _src_tag = "LIVE Full Chain (3 Proxy)"
                 _v127_save_pcr(_sym, pcr=float(_pcr_calc), mp=_mp_full, source=_src_tag, ce_oi=_ce_oi, pe_oi=_pe_oi)
+                try: _v131_oi_save_from_chain(_chain_full, symbol, expiry, _src_tag)  # V131: strike OI phenko mat, main screen ke liye save karo
+                except Exception: pass
                 _v103_pcr_history_push(float(_pcr_calc), _src_tag, _sym)
                 return float(_pcr_calc), True, _src_tag, float(_ce_oi), float(_pe_oi), 0.0
     except Exception:
@@ -10099,7 +10352,10 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
     _is_forced127 = bool(_v59_ss_get('_v103_force_pcr', False))
     # FAST PATH: ISI index ka PCR 60s fresh + Max Pain isi index ka valid hai tabhi cache se return.
     # Max Pain galat/missing hai to cache pe mat ruko, neeche fetch karo - yahi 25,000 atka rehta tha.
-    if (not _is_forced127) and _pcr_age127 < 60 and _c127.get("pcr") and _v127_mp_valid(_sym, _cached_mp, spot):
+    _oi_fetch131 = False
+    try: _oi_fetch131 = _v131_oi_should_fetch(_sym, current_expiry)  # V131: PCR fresh par OI panel khaali hai to chain ek baar lao
+    except Exception: pass
+    if (not _is_forced127) and (not _oi_fetch131) and _pcr_age127 < 60 and _c127.get("pcr") and _v127_mp_valid(_sym, _cached_mp, spot):
         return float(_cached_pcr), True, float(_cached_mp), True, float(_cached_gex)
     # FORCE: REFRESH PCR button daba hai to full chain (3 proxy) try karo
     if _is_forced127:
@@ -10164,6 +10420,18 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
                 _mp, _mp_live = float(_mp_val), True
                 if not _pcr_calc:
                     _v127_save_pcr(_sym, mp=float(_mp_val), touch_ts=False)
+            try:
+                _oi_ts131 = None
+                try:
+                    _cc131 = _v59_ss_get("_v58_chain_cache", {})
+                    _ck131 = f"{selected_underlying}_{current_expiry}"
+                    if isinstance(_cc131, dict) and _ck131 in _cc131:
+                        _oi_ts131 = float(_cc131[_ck131][1])
+                except Exception:
+                    pass
+                _v131_oi_save_from_chain(_chain, selected_underlying, current_expiry, 'LIVE Fast Chain (2 Proxy)', data_ts=_oi_ts131)  # V131
+            except Exception:
+                pass
     except Exception:
         pass
     try:
@@ -10388,6 +10656,12 @@ def _v89_ticker_fragment(selected_underlying, current_expiry, tf):
         else:
             st.caption(f"✅ LIVE FEED STATUS - {_feed_str104} | Sab LIVE hai, setup pe bharosa kar sakte ho.")
     except Exception: pass
+    # V131: OI panel MAIN SCREEN pe, Spot/PCR/MaxPain cards ke just neeche.
+    # Pehle strike OI description me chhupa tha / save hi nahi hota tha.
+    try:
+        _v131_render_oi_main(selected_underlying, current_expiry, spot, pcr=pcr, max_pain=max_pain_val)
+    except Exception:
+        pass
 
 def live_spot_fragment_safe(symbol="NIFTY"):
     # V56 - Spot-only live ticker, 5 sec me update. Chain / session_state isme mat laana, nahi to phir SessionInfo error aayega.
