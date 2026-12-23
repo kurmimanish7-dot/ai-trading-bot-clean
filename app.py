@@ -1,3 +1,23 @@
+# ===== V133 QUANTSAPP CHAIN TABLE FIX (23-Dec-2026) =====
+# Screenshot proof: V132 chal raha hai, phir bhi OI STALE. Matlab naya NSE v3 endpoint
+# bhi Cloud se nahi aa raha (NSE/proxy block), sirf URL badalna kaafi nahi tha.
+# Jad jo miss hui: Jis Quantsapp option-chain page se PCR LIVE aa raha hai, usi page pe
+# poori strike-wise table hai - ATM +/-10 strike, CE/PE OI, OI chg %, Volume, IV,
+# Greeks, LTP. Code page khol ke sirf PCR + Max Pain utha raha tha, table phenk raha tha.
+# Fix: Wahi table parse karke chain banao. Order ab: 1) Quantsapp table (Cloud pe
+# chalta hai, proof PCR LIVE hai, 1 call) 2) NSE v3 direct (full chain) 3) 3 proxy.
+# PCR page wala all-strike wala hi rahega, ATM+/-10 jod ke galat PCR nahi banega.
+# Max Pain bhi page wala, pin strike ko Max Pain bol ke nahi dunga.
+# Fresh OI change = OI chg % se hisaab (OI - OI/(1+pct/100)), approx hai kyunki page
+# OI 1.42 Cr jaisa round karke dikhata hai. Direction sahi, last digit approx.
+# Expiry match ZAROORI: page ki expiry selected expiry se alag hai to table use nahi
+# hogi, panel pe wajah dikhegi. Dusri expiry ka OI is expiry pe nahi dikhaunga.
+# Har source ka asli result panel ke neeche chhoti line me dikhega (HTTP code, rows,
+# expiry mismatch) - ab andhere me refresh nahi dabana padega.
+# Sach: ATM se 10 strike door ka premium is table me nahi hai, wahan purane fetcher
+# chalenge. Market band ke baad data time purana dikhega, number aayega par LIVE
+# nahi bolega. Angel login abhi bhi OFF hai, order wala hissa chhua nahi.
+# ===== END V133 HEADER =====
 # ===== V131 OI MAIN SCREEN + INTERPRETATION (23-Dec-2026) =====
 # Shikayat: OI feature main screen pe dikhta hi nahi, hai to description me chhupa hai.
 # Jad check karke mili: Chain aata tha, par _v93/_v103 sirf PCR + total CE/PE OI +
@@ -536,6 +556,14 @@ def _v131_oi_save_from_chain(chain, symbol, expiry, source="", data_ts=None):
             "pe_chg": float(sum(r["pe_chg"] for r in _rows131)),
             "pcr": float(_pe_total131 / _ce_total131) if _ce_total131 > 0 else None,
         }
+        try:
+            _pp133 = globals().get("_v133_page_value")
+            _page_pcr133 = _pp133(chain, "page_pcr") if callable(_pp133) else None
+            if _page_pcr133 and 0 < float(_page_pcr133) <= 10:
+                _summary131["pcr_partial"] = _summary131.get("pcr")
+                _summary131["pcr"] = float(_page_pcr133)
+        except Exception:
+            pass
         _v59_ss_set(_v131_oi_key(symbol), _summary131)
         return _summary131
     except Exception:
@@ -599,7 +627,7 @@ def _v131_render_oi_main(symbol, expiry, spot, pcr=None, max_pain=None):
         _box131 = globals().get("_v101_box_html")
         if not _s131:
             st.markdown(f"### 📊 OI Main Screen - {_sym131} | {_exp_lab131} | 🔴 STALE")
-            _msg131 = "Strike-wise OI data nahi aaya hai. PCR Quantsapp se aa bhi jaye to usme strike OI nahi hota. V132 me NSE ka naya chain endpoint lagaya hai, REFRESH OI dabao. Phir bhi na aaye to matlab NSE/proxy Cloud IP block kar raha hai, baar-baar refresh se nahi aayega. Bina OI ke verdict nahi dunga."
+            _msg131 = "Strike-wise OI data nahi aaya hai. V133 me Quantsapp page ki OI table hi chain banegi, REFRESH OI dabao. Phir bhi na aaye to neeche wali chhoti line me asli wajah dikhegi, uska screenshot bhej. Bina OI ke verdict nahi dunga."
             if callable(_box131):
                 st.markdown(_box131("YELLOW", "🟡 OI DATA NAHI AAYA - HOLD KARO", _msg131), unsafe_allow_html=True)
             else:
@@ -688,6 +716,13 @@ def _v131_render_oi_main(symbol, expiry, spot, pcr=None, max_pain=None):
                     _md131.append(f"| {_v131_fmt_oi(_r131['ce_chg'], signed=True)} | {_v131_fmt_oi(_r131['ce_oi'])} | **{_r131['strike']:,.0f}{_mark131}** | {_v131_fmt_oi(_r131['pe_oi'])} | {_v131_fmt_oi(_r131['pe_chg'], signed=True)} |")
                 st.markdown("\n".join(_md131))
             st.caption(f"OI source: {_s131.get('source','Chain')} | Fresh = aaj ka net OI change, + matlab nayi position bani, - matlab position kati. OI akela signal nahi hai, level break + CLOSED candle ke saath hi action lo. SL hi final hai.")
+        try:
+            _dg133 = globals().get("_v133_diag_text")
+            _dgt133 = _dg133(_sym131) if callable(_dg133) else ""
+            if _dgt133:
+                st.caption(f"🔎 Last try: {_dgt133}")
+        except Exception:
+            pass
         _cb131 = globals().get("_v128_pcr_refresh_cb")
         if callable(_cb131):
             st.button("🔄 REFRESH OI - Sirf Chain/PCR Section (10s)", key="v131_refresh_oi_btn", use_container_width=True, on_click=_cb131)
@@ -729,6 +764,370 @@ def _v132_nse_chain_url(symbol, expiry=None):
 def _v132_nse_contract_info_url(symbol):
     return f"https://www.nseindia.com/api/option-chain-contract-info?symbol={str(symbol or 'NIFTY').upper()}"
 # ===== END V132 NSE CHAIN V3 HELPERS =====
+# ===== V133 QUANTSAPP CHAIN TABLE - wahi page jisse PCR LIVE aata hai, usi ki table =====
+_V133_QCHAIN_CACHE = {}
+_V133_DIAG = {}
+_V133_QURL = {"NIFTY": "https://www.quantsapp.com/option-chain",
+              "BANKNIFTY": "https://www.quantsapp.com/option-chain/banknifty",
+              "SENSEX": "https://www.quantsapp.com/option-chain/sensex",
+              "FINNIFTY": "https://www.quantsapp.com/option-chain/finnifty",
+              "MIDCPNIFTY": "https://www.quantsapp.com/option-chain/midcpnifty",
+              "BANKEX": "https://www.quantsapp.com/option-chain/bankex"}
+
+def _v133_diag(symbol, msg):
+    try:
+        _k = str(symbol or "NIFTY").upper()
+        _lst = _V133_DIAG.setdefault(_k, [])
+        _lst.append(str(msg)[:160])
+        del _lst[:-6]
+    except Exception:
+        pass
+
+def _v133_diag_text(symbol):
+    try:
+        _lst = _V133_DIAG.get(str(symbol or "NIFTY").upper()) or []
+        return " | ".join(_lst[-4:])
+    except Exception:
+        return ""
+
+def _v133_clear_qcache():
+    try:
+        _V133_QCHAIN_CACHE.clear()
+    except Exception:
+        pass
+
+def _v133_exp_norm(x):
+    try:
+        if not x:
+            return None
+        _s = str(x).strip()
+        for _f in ("%Y-%m-%d", "%d-%b-%Y", "%d %b %Y", "%d-%m-%Y", "%d/%m/%Y", "%d%b%Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(_s, _f).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+        return _s.upper()
+    except Exception:
+        return None
+
+def _v133_abbrev(s):
+    """'1.42 Cr' / '73.6 L' / '63.0 K' / '36.4 L' -> number. Na mile to 0."""
+    try:
+        _s = str(s or "").replace("\u2212", "-").replace(",", "").strip()
+        _m = re.search(r"(-?\d+(?:\.\d+)?)\s*(Cr|L|K)?", _s)
+        if not _m:
+            return 0.0
+        _v = float(_m.group(1))
+        _u = _m.group(2) or ""
+        if _u == "Cr":
+            _v *= 10000000.0
+        elif _u == "L":
+            _v *= 100000.0
+        elif _u == "K":
+            _v *= 1000.0
+        return _v
+    except Exception:
+        return 0.0
+
+def _v133_pct(s):
+    try:
+        _s = str(s or "").replace("\u2212", "-").replace(",", "").strip()
+        _m = re.search(r"([+-]?\d+(?:\.\d+)?)\s*%", _s)
+        return float(_m.group(1)) if _m else None
+    except Exception:
+        return None
+
+def _v133_plain(s):
+    try:
+        _s = str(s or "").replace("\u2212", "-").replace(",", "").strip()
+        _m = re.search(r"[+-]?\d+(?:\.\d+)?", _s)
+        return float(_m.group(0)) if _m else 0.0
+    except Exception:
+        return 0.0
+
+def _v133_ltp_cell(s):
+    """LTP cell me '124.00-24.90' jaisa LTP + change chipka hota hai."""
+    try:
+        _s = str(s or "").replace("\u2212", "-").replace(",", " ").strip()
+        _nums = re.findall(r"[+-]?\d+(?:\.\d+)?", _s)
+        if not _nums:
+            return 0.0, 0.0
+        _ltp = float(_nums[0])
+        _chg = float(_nums[1]) if len(_nums) > 1 else 0.0
+        return _ltp, _chg
+    except Exception:
+        return 0.0, 0.0
+
+def _v133_oi_change(oi, pct):
+    """OI chg % se aaj ka net change. pct -100 ya neeche ho to hisaab nahi."""
+    try:
+        _oi = float(oi or 0)
+        if pct is None or _oi <= 0:
+            return 0.0
+        _p = float(pct)
+        if _p <= -99.0:
+            return _oi
+        return _oi - (_oi / (1.0 + _p / 100.0))
+    except Exception:
+        return 0.0
+
+class _V133TableParser:
+    """Stdlib HTML parser - koi naya package nahi, requirement.txt chhuna nahi padega."""
+    pass
+
+def _v133_table_rows(html_text):
+    try:
+        from html.parser import HTMLParser as _HP133
+        class _P(_HP133):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.rows = []
+                self._row = None
+                self._cell = None
+                self._skip = 0
+            def handle_starttag(self, tag, attrs):
+                if tag in ("script", "style"):
+                    self._skip += 1
+                elif tag == "tr":
+                    self._row = []
+                elif tag in ("td", "th") and self._row is not None:
+                    self._cell = []
+            def handle_endtag(self, tag):
+                if tag in ("script", "style") and self._skip:
+                    self._skip -= 1
+                elif tag in ("td", "th") and self._cell is not None and self._row is not None:
+                    self._row.append(" ".join("".join(self._cell).split()))
+                    self._cell = None
+                elif tag == "tr" and self._row is not None:
+                    if self._row:
+                        self.rows.append(self._row)
+                    self._row = None
+            def handle_data(self, data):
+                if self._cell is not None and not self._skip:
+                    self._cell.append(data)
+                    self._cell.append(" ")
+        _p = _P()
+        _p.feed(str(html_text or ""))
+        return _p.rows
+    except Exception:
+        return []
+
+def _v133_rows_from_table(html_text):
+    """Table rows -> [(strike, ce_dict, pe_dict), ...]"""
+    _out = []
+    try:
+        _rows = _v133_table_rows(html_text)
+        _hdr = None
+        _hdr_idx = -1
+        for _i, _r in enumerate(_rows):
+            _low = [str(c).strip().lower() for c in _r]
+            if "strike" in _low and len(_r) >= 11:
+                _hdr = _low
+                _hdr_idx = _i
+                break
+        if _hdr is None:
+            return _out
+        _si = _hdr.index("strike")
+        _n = len(_hdr)
+        for _r in _rows[_hdr_idx + 1:]:
+            if len(_r) != _n:
+                continue
+            _strike = _v133_plain(_r[_si])
+            if _strike <= 1000:
+                continue
+            _ce_oi = _v133_abbrev(_r[0])
+            _pe_oi = _v133_abbrev(_r[-1])
+            if _ce_oi <= 0 and _pe_oi <= 0:
+                continue
+            _ce_pct = _v133_pct(_r[1]) if _n > 2 else None
+            _pe_pct = _v133_pct(_r[-2]) if _n > 2 else None
+            _ce_vol = _v133_abbrev(_r[2]) if _n > 4 else 0.0
+            _pe_vol = _v133_abbrev(_r[-3]) if _n > 4 else 0.0
+            _ce_ltp, _ce_chg = _v133_ltp_cell(_r[_si - 1]) if _si >= 1 else (0.0, 0.0)
+            _pe_ltp, _pe_chg = _v133_ltp_cell(_r[_si + 1]) if _si + 1 < _n else (0.0, 0.0)
+            _ce_iv = _v133_plain(_r[3]) if _n >= 19 else 0.0
+            _pe_iv = _v133_plain(_r[_si + 6]) if _n >= 19 and _si + 6 < _n else 0.0
+            _ce_delta = _v133_plain(_r[_si - 2]) if _n >= 19 and _si >= 2 else 0.0
+            _pe_delta = _v133_plain(_r[_si + 2]) if _n >= 19 and _si + 2 < _n else 0.0
+            _out.append((_strike,
+                         {"oi": _ce_oi, "chg": _v133_oi_change(_ce_oi, _ce_pct), "vol": _ce_vol,
+                          "ltp": _ce_ltp, "price_chg": _ce_chg, "iv": _ce_iv, "delta": _ce_delta},
+                         {"oi": _pe_oi, "chg": _v133_oi_change(_pe_oi, _pe_pct), "vol": _pe_vol,
+                          "ltp": _pe_ltp, "price_chg": _pe_chg, "iv": _pe_iv, "delta": _pe_delta}))
+    except Exception:
+        return []
+    return _out
+
+def _v133_rows_from_text(html_text):
+    """Table tag na mile to page ke text se wahi row pattern. Fake number nahi,
+    poora pattern match hoga tabhi row banegi."""
+    _out = []
+    try:
+        _t = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", str(html_text or ""))
+        _t = re.sub(r"(?s)<[^>]+>", " ", _t)
+        try:
+            import html as _html133
+            _t = _html133.unescape(_t)
+        except Exception:
+            pass
+        _t = _t.replace("\u2212", "-")
+        _t = " ".join(_t.split())
+        _ab = r"(\d+(?:\.\d+)?\s*(?:Cr|L|K)?)"
+        _pc = r"([+-]\d+(?:\.\d+)?%)"
+        _num = r"([+-]?\d+(?:\.\d+)?)"
+        _pat = (_ab + r"\s+" + _pc + r"\s+" + _ab + r"\s+" + _num + r"\s+" + _num + r"\s+" +
+                _num + r"\s+" + _num + r"\s+" + _num + r"\s+(\d+(?:\.\d+)?)\s*([+-]\d+(?:\.\d+)?)\s+" +
+                r"([\d,]{4,})\s+(\d+(?:\.\d+)?)\s*([+-]\d+(?:\.\d+)?)\s+" +
+                _num + r"\s+" + _num + r"\s+" + _num + r"\s+" + _num + r"\s+" + _num + r"\s+" +
+                _ab + r"\s+" + _pc + r"\s+" + _ab)
+        for _m in re.finditer(_pat, _t):
+            _g = _m.groups()
+            _strike = _v133_plain(_g[10])
+            if _strike <= 1000:
+                continue
+            _ce_oi = _v133_abbrev(_g[0]); _pe_oi = _v133_abbrev(_g[20])
+            if _ce_oi <= 0 and _pe_oi <= 0:
+                continue
+            _out.append((_strike,
+                         {"oi": _ce_oi, "chg": _v133_oi_change(_ce_oi, _v133_pct(_g[1])),
+                          "vol": _v133_abbrev(_g[2]), "ltp": float(_g[8]), "price_chg": float(_g[9]),
+                          "iv": float(_g[3]), "delta": float(_g[7])},
+                         {"oi": _pe_oi, "chg": _v133_oi_change(_pe_oi, _v133_pct(_g[19])),
+                          "vol": _v133_abbrev(_g[18]), "ltp": float(_g[11]), "price_chg": float(_g[12]),
+                          "iv": float(_g[17]), "delta": float(_g[13])}))
+    except Exception:
+        return []
+    return _out
+
+def _v133_page_meta(html_text):
+    _meta = {"expiry": "", "pcr": None, "max_pain": None, "asof": "", "data_ts": None}
+    try:
+        _t = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", str(html_text or ""))
+        _t = re.sub(r"(?s)<[^>]+>", " ", _t)
+        try:
+            import html as _html133b
+            _t = _html133b.unescape(_t)
+        except Exception:
+            pass
+        _t = " ".join(_t.replace("\u2212", "-").split())
+        _m = re.search(r"(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})\s+expiry", _t)
+        if _m:
+            _meta["expiry"] = _m.group(1)
+        _m = re.search(r"PCR\s*\(OI\)\s*([0-9]+\.[0-9]+)", _t)
+        if _m:
+            _meta["pcr"] = float(_m.group(1))
+        _m = re.search(r"Max pain\s*([0-9]{2},[0-9]{3}|[0-9]{5,6})", _t)
+        if _m:
+            _meta["max_pain"] = float(_m.group(1).replace(",", ""))
+        _m = re.search(r"As of\s+(\d{1,2}\s+[A-Za-z]{3}\s+\d{4},\s*\d{1,2}:\d{2})\s*IST", _t)
+        if _m:
+            _meta["asof"] = _m.group(1) + " IST"
+            try:
+                _dt = datetime.strptime(_m.group(1), "%d %b %Y, %H:%M").replace(tzinfo=IST)
+                _meta["data_ts"] = _dt.timestamp()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return _meta
+
+def _v133_quantsapp_chain(symbol, expiry=None):
+    """Quantsapp option-chain page ki table se chain. Returns DataFrame ya khaali.
+    Expiry match nahi to khaali + diag me wajah. 55s cache, REFRESH pe saaf hota hai."""
+    _sym = str(symbol or "NIFTY").upper().strip()
+    _url = _V133_QURL.get(_sym)
+    if not _url:
+        return pd.DataFrame()
+    _want = _v133_exp_norm(expiry) if expiry else None
+    _ckey = (_sym, _want or "")
+    try:
+        _hit = _V133_QCHAIN_CACHE.get(_ckey)
+        if _hit and (time.time() - _hit[1]) < 55 and _hit[0] is not None and not _hit[0].empty:
+            return _hit[0].copy()
+    except Exception:
+        pass
+    _html = None
+    _via = ""
+    _tries = [("Direct", _url)]
+    try:
+        import urllib.parse as _up133
+        _tries.append(("Codetabs", "https://api.codetabs.com/v1/proxy?quest=" + _up133.quote(_url, safe='')))
+        _tries.append(("AllOrigins", "https://api.allorigins.win/raw?url=" + _up133.quote(_url, safe='')))
+    except Exception:
+        pass
+    for _name, _u in _tries:
+        try:
+            _r = requests.get(_u, timeout=6, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"})
+            _v133_diag(_sym, f"Quantsapp {_name}: HTTP {_r.status_code}, {len(_r.text)//1024}KB")
+            if _r.status_code == 200 and len(_r.text) > 5000:
+                _html = _r.text
+                _via = _name
+                break
+        except Exception as _e133:
+            _v133_diag(_sym, f"Quantsapp {_name}: {type(_e133).__name__}")
+            continue
+    if not _html:
+        return pd.DataFrame()
+    _meta = _v133_page_meta(_html)
+    _page_exp = _v133_exp_norm(_meta.get("expiry")) if _meta.get("expiry") else None
+    if _want and _page_exp and _want != _page_exp:
+        _v133_diag(_sym, f"Quantsapp expiry {_meta.get('expiry')} != selected {expiry}, table use nahi ki")
+        return pd.DataFrame()
+    _parsed = _v133_rows_from_table(_html)
+    _how = "table"
+    if len(_parsed) < 7:
+        _parsed2 = _v133_rows_from_text(_html)
+        if len(_parsed2) > len(_parsed):
+            _parsed = _parsed2
+            _how = "text"
+    _v133_diag(_sym, f"Quantsapp {_via} {_how}: {len(_parsed)} strike, expiry {_meta.get('expiry') or '?'}, data {_meta.get('asof') or '?'}")
+    if len(_parsed) < 7:
+        return pd.DataFrame()
+    _lo, _hi = _V127_INDEX_RANGES.get(_sym, (1000, 200000))
+    _parsed = [p for p in _parsed if _lo < p[0] < _hi]
+    if len(_parsed) < 7:
+        _v133_diag(_sym, "Quantsapp strike is index ki range se bahar, reject")
+        return pd.DataFrame()
+    _exp_out = _want or _page_exp or ""
+    _tag = datetime.now(IST).strftime("%H:%M:%S")
+    _rows = []
+    for _strike, _ce, _pe in sorted(_parsed, key=lambda x: x[0]):
+        for _typ, _d in (("CE", _ce), ("PE", _pe)):
+            _rows.append({
+                "strikePrice": float(_strike), "option_type": _typ,
+                "lastPrice": float(_d["ltp"]), "openInterest": int(round(_d["oi"])),
+                "changeinOpenInterest": int(round(_d["chg"])),
+                "change": float(_d["price_chg"]), "impliedVolatility": float(_d["iv"]),
+                "totalTradedVolume": int(round(_d["vol"])), "delta": float(_d["delta"]),
+                "bidQty": 0, "bidprice": 0.0, "askQty": 0, "askPrice": 0.0,
+                "lastUpdateTime": _meta.get("asof") or _tag, "expiryDate": _exp_out,
+                "price_source": "QUANTSAPP_CHAIN",
+                "page_pcr": float(_meta["pcr"]) if _meta.get("pcr") else 0.0,
+                "page_max_pain": float(_meta["max_pain"]) if _meta.get("max_pain") else 0.0,
+            })
+    _df = pd.DataFrame(_rows)
+    try:
+        _df.attrs["source_tag"] = f"QUANTSAPP_CHAIN_{_tag}"
+        _df.attrs["data_ts"] = _meta.get("data_ts")
+        _df.attrs["page_asof"] = _meta.get("asof") or ""
+    except Exception:
+        pass
+    try:
+        _V133_QCHAIN_CACHE[_ckey] = (_df.copy(), time.time())
+    except Exception:
+        pass
+    return _df
+
+def _v133_page_value(chain, col):
+    try:
+        if chain is not None and hasattr(chain, "columns") and col in chain.columns and not chain.empty:
+            _v = float(chain[col].iloc[0] or 0)
+            return _v if _v > 0 else None
+    except Exception:
+        pass
+    return None
+# ===== END V133 QUANTSAPP CHAIN TABLE =====
+
 
 
 def _v127_clear_pcr_ts():
@@ -1045,6 +1444,18 @@ def _v58_chain_fast(symbol, expiry):
             _df, _ts = _cache[_key]
             if time.time() - _ts < 60 and _df is not None and not _df.empty:
                 return _df
+    except Exception:
+        pass
+    try:
+        _qdf133 = _v133_quantsapp_chain(symbol, expiry)
+        if _qdf133 is not None and not _qdf133.empty:
+            try:
+                _c133 = _v59_ss_get("_v58_chain_cache", {})
+                _c133[f"{symbol}_{expiry}"] = (_qdf133, time.time())
+                _v59_ss_set("_v58_chain_cache", _c133)
+            except Exception:
+                pass
+            return _qdf133
     except Exception:
         pass
     try:
@@ -8135,6 +8546,8 @@ def _v109_clear_section(section="pcr"):
             except Exception: pass
             try: _v127_clear_pcr_ts()  # V127: sab index ka PCR ts saaf, sirf global nahi
             except Exception: pass
+            try: _v133_clear_qcache()  # V133: REFRESH matlab Quantsapp table bhi fresh
+            except Exception: pass
         if _s109 in ("gift", "ticker"):
             try: _v59_ss_set("_v109_gift_cache", {"price": None, "ts": 0})
             except Exception: pass
@@ -8427,6 +8840,8 @@ def _v105_clear_all_caches():
         # PCR - time ko 0 karo taaki agla fetch force ho, value ko mat mito, history rakho
         try: _v127_clear_pcr_ts()  # V127: sab index ka PCR ts saaf
         except Exception: pass
+        try: _v133_clear_qcache()
+        except Exception: pass
         # Refresh attempt time - taaki bar ko pata chale kab dabaya tha
         try: _v59_ss_set("_v105_last_refresh_attempt", time.time()); _v59_ss_set("_v105_last_refresh_time_str", datetime.now(IST).strftime("%H:%M:%S"))
         except Exception: pass
@@ -8609,9 +9024,15 @@ def _v103_get_pcr_multi(symbol, expiry, force=False):
                                     _mp_full = _mp_cand
                 except Exception:
                     pass
-                _src_tag = "LIVE Full Chain (3 Proxy)"
+                try:
+                    _pmp133b = _v133_page_value(_chain_full, "page_max_pain")
+                    if _pmp133b and _v127_mp_valid(_sym, _pmp133b):
+                        _mp_full = float(_pmp133b)
+                except Exception:
+                    pass
+                _src_tag = "LIVE Quantsapp Chain (ATM±10)" if _v133_page_value(_chain_full, "page_pcr") else "LIVE Full Chain (3 Proxy)"
                 _v127_save_pcr(_sym, pcr=float(_pcr_calc), mp=_mp_full, source=_src_tag, ce_oi=_ce_oi, pe_oi=_pe_oi)
-                try: _v131_oi_save_from_chain(_chain_full, symbol, expiry, _src_tag)  # V131: strike OI phenko mat, main screen ke liye save karo
+                try: _v131_oi_save_from_chain(_chain_full, symbol, expiry, _src_tag, data_ts=_chain_full.attrs.get("data_ts"))  # V131+V133
                 except Exception: pass
                 _v103_pcr_history_push(float(_pcr_calc), _src_tag, _sym)
                 return float(_pcr_calc), True, _src_tag, float(_ce_oi), float(_pe_oi), 0.0
@@ -10439,16 +10860,23 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
                         # V127: 20000-35000 wali NIFTY range hatayi - ab per-index range + spot check
                         if _v127_mp_valid(_sym, _mp_cand, spot):
                             _mp_val = _mp_cand
+                    try:
+                        _pmp133 = _v133_page_value(_chain, "page_max_pain")
+                        if _pmp133 and _v127_mp_valid(_sym, _pmp133, spot):
+                            _mp_val = float(_pmp133)  # V133: page wala Max Pain, pin strike nahi
+                    except Exception:
+                        pass
                     if _ty_col:
                         _tmp["_t_num"] = _tmp[_ty_col].map(normalize_option_type)
                         _ce_oi127 = float(_tmp.loc[_tmp["_t_num"] == "CE", "_oi_num"].sum())
                         _pe_oi127 = float(_tmp.loc[_tmp["_t_num"] == "PE", "_oi_num"].sum())
             except Exception:
                 pass
+            _chain_src133 = 'LIVE Quantsapp Chain (ATM±10)' if _v133_page_value(_chain, "page_pcr") else 'LIVE Fast Chain (2 Proxy)'
             if _pcr_calc:
                 _pcr, _pcr_live = float(_pcr_calc), True
-                _v127_save_pcr(_sym, pcr=float(_pcr), mp=_mp_val, source='LIVE Fast Chain (2 Proxy)', ce_oi=_ce_oi127, pe_oi=_pe_oi127)
-                _v103_pcr_history_push(float(_pcr), 'LIVE Fast Chain', _sym)
+                _v127_save_pcr(_sym, pcr=float(_pcr), mp=_mp_val, source=_chain_src133, ce_oi=_ce_oi127, pe_oi=_pe_oi127)
+                _v103_pcr_history_push(float(_pcr), _chain_src133, _sym)
             if _mp_val:
                 _mp, _mp_live = float(_mp_val), True
                 if not _pcr_calc:
@@ -10462,7 +10890,7 @@ def _v93_get_pcr_maxpain_fast(selected_underlying, current_expiry, spot):
                         _oi_ts131 = float(_cc131[_ck131][1])
                 except Exception:
                     pass
-                _v131_oi_save_from_chain(_chain, selected_underlying, current_expiry, 'LIVE Fast Chain (2 Proxy)', data_ts=_oi_ts131)  # V131
+                _v131_oi_save_from_chain(_chain, selected_underlying, current_expiry, _chain_src133, data_ts=(_chain.attrs.get("data_ts") or _oi_ts131))  # V131+V133 data time page wala
             except Exception:
                 pass
     except Exception:
@@ -13308,9 +13736,20 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
     chain_df = pd.DataFrame()
     raw_df = pd.DataFrame()
 
+    # V133: Quantsapp table PEHLE - Cloud pe chalta hai (PCR LIVE proof hai), 1 call.
+    # NSE direct + 3 proxy pehle maarne se 20-30s jaata tha aur aata kuch nahi tha.
+    try:
+        _q133 = _v133_quantsapp_chain(symbol, expiry)
+        if _q133 is not None and not _q133.empty:
+            chain_df = _q133
+            raw_df = _q133.copy()
+            source_tag = str(_q133.attrs.get("source_tag") or f"QUANTSAPP_CHAIN_{sync_tag}")
+    except Exception as _qe133:
+        try: _v133_diag(symbol, f"Quantsapp chain error: {type(_qe133).__name__}")
+        except Exception: pass
     # V17.6 FIX: Prioritize NSE_LIVE for indices to match NSE website exactly
     nse_tried = False
-    if symbol in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "SENSEX50"]:
+    if chain_df.empty and symbol in ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX", "SENSEX50"]:
         nse_tried = True
         try:
             url = _v132_nse_chain_url(symbol, expiry)
@@ -13355,6 +13794,8 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
                             source_tag = f"NSE_LIVE_{sync_tag}"
         except Exception as e:
             logger.debug(f"NSE get_chain failed {symbol} {expiry}: {e}")
+            try: _v133_diag(symbol, f"NSE direct fail: {type(e).__name__}")
+            except Exception: pass
 
     # V55.6 PCR FIX - PURE NSE hataya, kyunki Cloud IP ko NSE block karta hai, isliye chain hamesha empty rehta tha -> PCR N/A
     # Ab NSE fail hone pe PROXY (allorigins) se chain layenge, taaki PCR aaye. Proxy bhi fail ho to last cached chain use karenge.
@@ -13367,6 +13808,8 @@ def get_chain(symbol: str, expiry: Optional[str]) -> Tuple[pd.DataFrame, pd.Data
                 try:
                     _proxy_url = _proxy_base + _up55.quote(_chain_url, safe='')
                     _r = _rq55.get(_proxy_url, timeout=8, headers={"User-Agent": "Mozilla/5.0"})
+                    try: _v133_diag(symbol, f"Proxy {_proxy_base.split('/')[2]}: HTTP {_r.status_code}, {len(_r.text)//1024}KB")
+                    except Exception: pass
                     if _r.status_code == 200:
                         _data = _js55.loads(_r.text)
                         if isinstance(_data, dict) and "records" in _data:
@@ -13472,6 +13915,12 @@ def _orig_get_chain_placeholder():
 
 
 def calculate_pcr(chain: pd.DataFrame) -> Optional[float]:
+    try:
+        _pp133c = _v133_page_value(chain, "page_pcr")  # V133: ATM±10 jod ke galat PCR nahi, page wala all-strike
+        if _pp133c and 0 < float(_pp133c) <= 10:
+            return float(_pp133c)
+    except Exception:
+        pass
     if chain is not None and not chain.empty:
         oi_col = find_column(chain, ["openInterest", "opnInterest", "oi"])
         type_col = find_column(chain, ["option_type", "optionType", "type"])
