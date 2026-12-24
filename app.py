@@ -1,3 +1,27 @@
+# ===== V134 FAST PANEL HIDE/UNHIDE + BUTTON FIX (24-Dec-2026) =====
+# Shikayat: "Band rakho" select karne pe bhi Trade Q&A neeche dikhta raha,
+# baaki button bhi kaam nahi karte lage.
+# Jad 1: Radio select karne pe bhi purana panel screen pe atka rehta tha,
+#   kyunki click ke baad poora heavy dashboard (16987 ke baad wala hissa)
+#   rerun me chalta tha. Rerun khatam hone tak purani UI hi dikhti hai,
+#   isliye "band" dabane pe bhi band nahi lagta tha.
+# Jad 2: Har click pe load_5000_equity_master() bina cache ke NSE CSV +
+#   Angel scrip master (badi JSON) dobara download karta tha. Panel tak
+#   pahunchne se pehle hi 5-11 sec wahi kha jata tha, button dead lagta tha.
+# Jad 3: Auto-reload timer panel khula hone pe bhi lag jata tha, jawab
+#   padhte-padhte page reload ho jata tha.
+# Fix: (a) "Band rakho" radio HATAYA. Ab Hide/Unhide toggle button hai -
+#   panel button dabao = khulega, wahi dobara dabao = band, upar
+#   "Sab Hide Karo" = sab band. Default sab HIDE.
+#   (b) Panel khula hai to uske neeche heavy dashboard us run me chalega
+#   hi nahi (st.stop), isliye band/jawab turant dikhega. Dashboard chahiye
+#   to "Dashboard Dikhao" dabao, panel hide hoke dashboard wapas aayega.
+#   (c) Equity master LAZY - Index mode me download hoga hi nahi, sirf
+#   Equity segment khulne pe ek baar aayega, phir session cache (6 ghante).
+#   (d) Panel khula / abhi click hua ho to auto-reload timer aur Telegram
+#   auto-check us run me nahi chalega, click katega nahi.
+# Koi feature hataya nahi. Real trading pehle jaisa OFF.
+# ===== END V134 HEADER =====
 # ===== V133 QUANTSAPP CHAIN TABLE FIX (23-Dec-2026) =====
 # Screenshot proof: V132 chal raha hai, phir bhi OI STALE. Matlab naya NSE v3 endpoint
 # bhi Cloud se nahi aa raha (NSE/proxy block), sirf URL badalna kaafi nahi tha.
@@ -377,7 +401,7 @@ def _v59_singleton(fn):
     return _wrap
 _V128_FALLBACK_PREFIXES = ("qa_", "tg_qa_", "zth_", "v126_", "_v66_", "_v81_flash", "bp_view",
     "_cached_macro", "_v128_", "_v65_manual", "_v103_force", "_v105_", "_v109_", "_v84_",
-    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan", "v129_", "mv_", "_v131_oi")
+    "_v79_last_fii", "_last_pcr", "_last_max", "_v58_chain", "persistent_settings", "last_auto_scan", "v129_", "mv_", "_v131_oi", "v134_")
 def _v59_ss_get(key, default=None):
     # V128: Session me key na mile to fallback dekho (sirf whitelist wale key).
     # Full reload = naya session, pehle LOAD flag / Q&A jawab / scan result sab udd jata tha.
@@ -3341,6 +3365,13 @@ def _v130_tgqa_auto_check():
     try:
         if _v59_ss_get("tg_qa_pending", False):
             return None
+        # V134: Abhi panel button dabaya hai / sawal pending hai to auto-check
+        # is run me mat chalao, warna network wait me button dead lagega.
+        try:
+            if _v129_reload_locked(60):
+                return None
+        except Exception:
+            pass
         _now130 = time.time()
         _last130 = float(_v59_ss_get("tg_qa_last_auto_ts", 0) or 0)
         if (_now130 - _last130) < 90:
@@ -5019,17 +5050,72 @@ def _v128_equity_paper_cb(symbol, action_dir, qty, price, sl, t1, t2, holding, r
     except Exception as _e128:
         _v81_flash(f"Equity paper trade fail: {_e128}", "error")
 # ===== END V128 CALLBACKS =====
-# ===== V129 FAST PANEL - Ek time pe ek hi panel, baaki band = page fast =====
+# ===== V134 FAST PANEL - Hide/Unhide toggle, "Band rakho" radio KHATAM =====
+# Ek time pe ek hi panel khulega. Wahi button dobara = band. Default sab hide.
+_V134_PANELS = [
+    ("qa", "💬 Trade Q&A"),
+    ("zth", "🎰 Zero to Hero"),
+    ("bp", "🛡️ Bulletproof"),
+    ("tg", "📱 Telegram Q&A"),
+    ("mv", "📊 Market View"),
+    ("hedge", "🛟 Hedging Pack"),
+]
+
+def _v134_toggle_panel(panel_key):
+    # on_click callback: script chalne se PEHLE state badlega, isliye
+    # isi run me panel khulega/band hoga, purana panel atka nahi rahega.
+    try:
+        _cur134 = str(_v59_ss_get("v134_active_panel", "") or "")
+        _open134 = bool(_v59_ss_get("v134_panel_open", False))
+        if _open134 and _cur134 == panel_key:
+            _v59_ss_set("v134_panel_open", False)
+            _v59_ss_set("v134_active_panel", "")
+            _v81_flash("🙈 Panel hide ho gaya - dashboard wapas aa gaya", "info")
+        else:
+            _v59_ss_set("v134_panel_open", True)
+            _v59_ss_set("v134_active_panel", panel_key)
+            _v81_flash("👁️ Panel khul gaya - band karne ke liye wahi button dobara dabao", "info")
+    except Exception:
+        pass
+    try:
+        _v129_touch(str(panel_key or "panel"))
+    except Exception:
+        pass
+
+def _v134_hide_all_cb():
+    try:
+        _v59_ss_set("v134_panel_open", False)
+        _v59_ss_set("v134_active_panel", "")
+        _v81_flash("🙈 Sab panel hide - dashboard dikh raha hai", "info")
+    except Exception:
+        pass
+    try:
+        _v129_touch("hide")
+    except Exception:
+        pass
+
 def _v129_fast_panels():
     try:
         try:
             render_market_view_sidebar()
         except Exception:
             pass
-        st.markdown("### Fast Panel - Button Yahi Chalega (V130)")
-        st.caption("Panel chuno, button dabao, jawab yahi upar aayega. Heavy dashboard iske BAAD load hoga, isliye click katega nahi. Ek time pe ek hi panel chalta hai, isliye page fast rahega. Button dabane ke baad 3 min auto-reload band rahega, jawab aaram se padh lo.")
+        st.markdown("### Fast Panel - Hide / Unhide (V134)")
+        st.caption("Panel ka button dabao = khulega. Wahi button dobara dabao = band. Panel khula hai to neeche wala heavy dashboard pause rahega, isliye button turant chalega aur jawab katega nahi. Dashboard chahiye to Sab Hide dabao.")
+        _active134 = str(_v59_ss_get("v134_active_panel", "") or "")
+        _open134 = bool(_v59_ss_get("v134_panel_open", False)) and _active134 in dict(_V134_PANELS)
+        # 2-2 button ki row, mobile pe dabane me asaan
+        for _i134 in range(0, len(_V134_PANELS), 2):
+            _cols134 = st.columns(2)
+            for _j134, (_key134, _label134) in enumerate(_V134_PANELS[_i134:_i134 + 2]):
+                with _cols134[_j134]:
+                    _is_open134 = _open134 and _active134 == _key134
+                    _btn_label134 = ("🙈 Hide: " + _label134) if _is_open134 else ("👁️ Unhide: " + _label134)
+                    st.button(_btn_label134, key=f"v134_btn_{_key134}", use_container_width=True,
+                              on_click=_v134_toggle_panel, args=(_key134,))
+        # V134: Telegram auto-check button ke BAAD - pehle Hide/Unhide button
+        # dikhega, network wait me button gayab nahi lagega.
         # V130: Telegram sawal auto check - har 90 sec me 1 baar, sirf app khula ho tab.
-        # Button dabana zaruri nahi. Sawaal mila to jawab Telegram pe khud jayega.
         try:
             _v130_tgqa_auto_check()
             _tg_status130 = _v59_ss_get("tg_qa_auto_status", "")
@@ -5037,28 +5123,30 @@ def _v129_fast_panels():
                 st.caption(f"Telegram Auto Check: {_tg_status130} | App khula rakho, har 90 sec me khud check hoga")
         except Exception:
             pass
-        _opts129 = ["💬 Trade Q&A", "🎰 Zero to Hero", "🛡️ Bulletproof", "📱 Telegram Q&A", "📊 Market View", "🛟 Hedging Pack", "✖ Band rakho"]
-        _sel129 = st.radio("Kaunsa panel kholu?", _opts129, horizontal=True, key="v129_fast_panel")
-        if _sel129 == _opts129[0]:
-            render_trade_qa_panel()
-        elif _sel129 == _opts129[1]:
-            render_zero_to_hero_panel()
-        elif _sel129 == _opts129[2]:
-            render_bulletproof_panel("NIFTY")
-        elif _sel129 == _opts129[3]:
-            render_telegram_qa_panel()
-        elif _sel129 == _opts129[4]:
-            render_market_view_panel("NIFTY")
-        elif _sel129 == _opts129[5]:
-            render_hedge_pack_panel("NIFTY")
+        if _open134:
+            st.button("🙈 Sab Hide Karo - Dashboard Dikhao", key="v134_hide_all",
+                      use_container_width=True, on_click=_v134_hide_all_cb)
+            if _active134 == "qa":
+                render_trade_qa_panel()
+            elif _active134 == "zth":
+                render_zero_to_hero_panel()
+            elif _active134 == "bp":
+                render_bulletproof_panel("NIFTY")
+            elif _active134 == "tg":
+                render_telegram_qa_panel()
+            elif _active134 == "mv":
+                render_market_view_panel("NIFTY")
+            elif _active134 == "hedge":
+                render_hedge_pack_panel("NIFTY")
         else:
-            st.caption("Fast Panel band hai. Upar se panel chuno, wahi khulega, baaki band rahenge.")
+            st.caption("Sab panel hide hai. Upar se koi panel Unhide karo, sirf wahi khulega, baaki band rahenge.")
         st.divider()
     except Exception as _e129:
         try:
             st.warning(f"Fast Panel load nahi hua: {str(_e129)[:140]}")
         except Exception:
             pass
+
 
 
 def _v84_is_stale_text():
@@ -9078,6 +9166,11 @@ def _v102_auto_refresh_timer(interval_sec=60, enabled=True, has_position=False):
         try:
             if _v129_reload_locked(180): return False
         except Exception: pass
+        # V134: Panel khula hai to reload timer hi mat lagao, warna jawab
+        # padhte-padhte page reload hoke panel band jaisa lagega.
+        try:
+            if _v59_ss_get("v134_panel_open", False): return False
+        except Exception: pass
         _iv = int(interval_sec or 60)
         _iv = max(30, min(600, _iv))
         # Trading hours ke bahar slow kar do - 9:15 se pehle / 15:30 ke baad har 60s me reload ka matlab nahi
@@ -11656,7 +11749,19 @@ def load_5000_equity_master() -> Dict[str, Dict[str, Any]]:
 
     return master
 
-UNIVERSAL_EQUITIES = load_5000_equity_master()
+# V134: Equity master har click pe dobara download hota tha (NSE CSV + Angel
+# badi JSON), panel tak pahunchne se pehle hi time kha jata tha. Ab LAZY hai:
+# Index mode me download hoga hi nahi, sirf Equity segment khulne pe ek baar
+# aayega aur session me cache rahega (6 ghante).
+try:
+    _ue_cached134 = st.session_state.get("_v134_universal_equities", None)
+    _ue_ts134 = float(st.session_state.get("_v134_universal_equities_ts", 0) or 0)
+except Exception:
+    _ue_cached134, _ue_ts134 = None, 0
+if isinstance(_ue_cached134, dict) and len(_ue_cached134) > 100 and (time.time() - _ue_ts134) < 21600:
+    UNIVERSAL_EQUITIES = _ue_cached134
+else:
+    UNIVERSAL_EQUITIES = dict(PRIMARY_SEED_EQUITIES)
 
 # =====================================================================
 # 10. GLOBAL MACRO & COMMODITIES ENGINE
@@ -16980,11 +17085,33 @@ try:
 except Exception:
     pass
 
+# V134 PANEL FOCUS: Panel khula hai to heavy dashboard is run me chalega hi
+# nahi. Yahi wajah thi ki "band" dabane pe bhi purana panel dikhta rehta tha -
+# rerun dashboard me phansa rehta tha, purani UI saaf hi nahi hoti thi.
+# Hide dabate hi ye stop hat jayega aur dashboard wapas chalega.
+try:
+    _v134_focus = bool(_v59_ss_get("v134_panel_open", False)) and bool(str(_v59_ss_get("v134_active_panel", "") or ""))
+except Exception:
+    _v134_focus = False
+if _v134_focus:
+    st.caption("⏸️ Panel khula hai, isliye neeche wala dashboard pause hai taaki button fast chale. Dashboard ke liye upar Sab Hide dabao.")
+    st.stop()
+
 
 # ==============================================================================
 # SEGMENT 1: UNIVERSAL 5,000+ EQUITY STOCK INTELLIGENCE (MULTI-FACTOR ENGINE)
 # ==============================================================================
 if "Universal 5,000+" in segment_mode:
+    # V134 LAZY LOAD: 5,000 equity list sirf yahan, pehli baar Equity segment
+    # khulne pe download hogi. Index / Fast Panel ke click pe nahi.
+    if len(UNIVERSAL_EQUITIES) <= len(PRIMARY_SEED_EQUITIES):
+        with st.spinner("5,000+ equity list pehli baar load ho rahi hai, ek baar ruk..."):
+            UNIVERSAL_EQUITIES = load_5000_equity_master()
+        try:
+            st.session_state["_v134_universal_equities"] = UNIVERSAL_EQUITIES
+            st.session_state["_v134_universal_equities_ts"] = time.time()
+        except Exception:
+            pass
     st.markdown(f"## {CHART_UP} Universal 5,000+ Equity Multi-Factor Intelligence - [{active_tf['label']}]")
     st.caption(
         f"Technicals {BULLET} Fundamentals {BULLET} Official Exchange Filings & Insider Disclosures "
@@ -18980,7 +19107,7 @@ except Exception:
 # button ka jawab heavy dashboard ke baad aata tha, isliye button dead lagta tha.
 try:
     st.divider()
-    st.caption("⚡ Trade Q&A / Zero to Hero / Bulletproof / Telegram / Market View / Hedging - sab page ke UPAR Fast Panel me hai. Neeche scroll mat karo.")
+    st.caption("⚡ Trade Q&A / Zero to Hero / Bulletproof / Telegram / Market View / Hedging - sab page ke UPAR Fast Panel me hai, Hide/Unhide button se khulega. Neeche scroll mat karo.")
 except Exception:
     pass
 
